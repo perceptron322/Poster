@@ -351,4 +351,7 @@ mongo-transaction-server-retry:
 mongo-read-preference-demo:
 	@bash scripts/mongo-rs/run-read-preference-demo.sh
 
+report:seed-gen mongo-seed
+	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
+
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-queries mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo
