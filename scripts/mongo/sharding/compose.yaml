@@ -1,0 +1,15 @@
+services:
+  config:
+    image: mongo:7.0
+    command: mongod --configsvr --replSet cfg --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  shard1:
+    image: mongo:7.0
+    command: mongod --shardsvr --replSet s1 --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  shard2:
+    image: mongo:7.0
+    command: mongod --shardsvr --replSet s2 --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  router:
+    image: mongo:7.0
+    command: mongos --configdb cfg/config:27017 --port 27017 --bind_ip_all
+    ports:
+      - "127.0.0.1:27107:27017"
