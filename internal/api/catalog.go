@@ -52,7 +52,7 @@ func getEvent(ctx context.Context, db reader, id int) (event, error) {
 }
 
 func (s *server) publicEvent(r request) (any, error) {
-	return scanEvent(s.db.QueryRowContext(r.Context(), eventSelect+" WHERE e.event_id=$1 AND "+upcoming, r.id))
+	return s.cachedPublicEvent(r)
 }
 
 func (s *server) catalog(r request) (any, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/perceptron322/poster/internal/api"
 	"github.com/perceptron322/poster/internal/config"
 	"github.com/perceptron322/poster/internal/database"
+	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -27,6 +28,12 @@ func main() {
 		log.Fatal("Не удалось настроить подключение к PostgreSQL")
 	}
 	defer db.Close()
+	redisOptions, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		log.Fatal("Некорректный REDIS_URL")
+	}
+	cache := redis.NewClient(redisOptions)
+	defer cache.Close()
 	content, err := mongo.Connect(options.Client().ApplyURI(cfg.MongoURI).
 		SetServerSelectionTimeout(2 * time.Second).SetTimeout(4 * time.Second))
 	if err != nil {
@@ -38,7 +45,7 @@ func main() {
 		content.Disconnect(ctx)
 	}()
 	server := &http.Server{
-		Addr: ":" + cfg.ServerPort, Handler: api.New(db, content.Database(cfg.MongoDB), cfg.CookieSecure),
+		Addr: ":" + cfg.ServerPort, Handler: api.New(db, content.Database(cfg.MongoDB), cache, cfg.CookieSecure),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}

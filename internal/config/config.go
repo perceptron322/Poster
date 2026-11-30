@@ -13,6 +13,7 @@ type Config struct {
 	DatabaseURL  string
 	MongoURI     string
 	MongoDB      string
+	RedisURL     string
 	CookieSecure bool
 }
 
@@ -31,6 +32,7 @@ func Load() (*Config, error) {
 		DatabaseURL:  dbURL,
 		MongoURI:     mongoURI(),
 		MongoDB:      envOr("MONGO_DB", "poster_content"),
+		RedisURL:     envOr("REDIS_URL", "redis://localhost:6379/0"),
 	}, nil
 }
 
