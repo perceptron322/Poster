@@ -58,6 +58,8 @@ help:
 	@echo "  make mongo-queries    — демо-запросы scripts/mongo/queries/"
 	@echo "  make mongo-check      — проверки модели и сверка PostgreSQL ↔ MongoDB"
 	@echo "  make mongo-start      — только поднять контейнер MongoDB"
+	@echo "  make report-refresh   — пересчитать материализованный отчёт MongoDB"
+	@echo "  make report-rebuild   — полностью перестроить материализованный отчёт"
 	@echo ""
 	@echo "  make transactions     — выполнить транзакцию возврата билета из scripts/transactions/"
 	@echo "  make backup           — резервная копия БД и ролей в backups/"
@@ -354,4 +356,10 @@ mongo-read-preference-demo:
 report:seed-gen mongo-seed
 	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
 
-.PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-queries mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo
+report-refresh:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+report-rebuild:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+.PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild
