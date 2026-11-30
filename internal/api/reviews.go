@@ -43,13 +43,48 @@ type review struct {
 // withMongoTransaction — обёртка над session.WithTransaction
 // с корректными уровнями изоляции (Snapshot + Majority).
 // В драйвере v2 колбэк принимает context.Context (не mongo.SessionContext).
+// func (s *server) withMongoTransaction(
+// 	ctx context.Context,
+// 	fn func(sessionCtx context.Context) (any, error),
+// ) error {
+// 	session, err := s.content.Client().StartSession()
+// 	if err != nil {
+// 		return fmt.Errorf("создание сессии: %w", err)
+// 	}
+// 	defer session.EndSession(ctx)
+
+// 	opts := options.Transaction().
+// 		SetReadConcern(readconcern.Snapshot()).
+// 		SetWriteConcern(writeconcern.Majority()).
+// 		SetReadPreference(readpref.Primary())
+
+// 	// Счётчик попыток для демонстрации
+// 	attempt := 0
+
+// 	_, err = session.WithTransaction(ctx, func(sessionCtx context.Context) (any, error) {
+// 		attempt++
+// 		fmt.Printf("[TXN ATTEMPT] Попытка #%d, SessionID: %v\n", attempt, session.ID())
+
+// 		// Искусственная задержка для теста (удалить в проде!)
+// 		if attempt == 1 {
+// 			fmt.Println("[DEBUG] Ждём 3 секунды для возможности killOp...")
+// 			time.Sleep(30 * time.Second)
+// 		}
+
+// 		return fn(sessionCtx)
+// 	}, opts)
+
+// 	fmt.Printf("[TXN COMPLETE] Транзакция завершена после %d попыток. Error: %v\n", attempt, err)
+// 	return err
+// }
+
 func (s *server) withMongoTransaction(
 	ctx context.Context,
 	fn func(sessionCtx context.Context) (any, error),
-) error {
+) (any, error) { // ИЗМЕНЕНО: теперь возвращает (any, error)
 	session, err := s.content.Client().StartSession()
 	if err != nil {
-		return fmt.Errorf("создание сессии: %w", err)
+		return nil, fmt.Errorf("создание сессии: %w", err) // ИЗМЕНЕНО: возвращаем nil, err
 	}
 	defer session.EndSession(ctx)
 
@@ -58,10 +93,12 @@ func (s *server) withMongoTransaction(
 		SetWriteConcern(writeconcern.Majority()).
 		SetReadPreference(readpref.Primary())
 
-	_, err = session.WithTransaction(ctx, func(sessionCtx context.Context) (any, error) {
+	// ИЗМЕНЕНО: сохраняем результат колбэка в переменную result
+	result, err := session.WithTransaction(ctx, func(sessionCtx context.Context) (any, error) {
 		return fn(sessionCtx)
 	}, opts)
-	return err
+
+	return result, err // ИЗМЕНЕНО: возвращаем оба значения
 }
 
 // ============================================================
@@ -211,7 +248,7 @@ func (s *server) addReview(r request) (any, error) {
 	// 3. MongoDB-транзакция: идемпотентность + вставка + пересчёт рейтинга.
 	//    В драйвере v2 колбэк принимает context.Context.
 	var created review
-	err = s.withMongoTransaction(ctx, func(sessionCtx context.Context) (any, error) {
+	_, err = s.withMongoTransaction(ctx, func(sessionCtx context.Context) (any, error) { // <-- Добавили "_," здесь
 		reviews := s.content.Collection("reviews")
 		pages := s.content.Collection("event_pages")
 
@@ -295,30 +332,34 @@ func (s *server) addReview(r request) (any, error) {
 //   2. UpdateOneModel  → event_pages (1 документ — кэш rating)
 // ============================================================
 
+// POST /events/{id}/reviews/bulk — пакетная вставка/обновление отзывов
 func (s *server) addReviewsBulk(r request) (any, error) {
-	var in []struct {
-		UserID int32  `json:"user_id"`
-		Rating int32  `json:"rating"`
-		Text   string `json:"text"`
+	// 1. Ожидаем объект с полем reviews, а не голый массив
+	var in struct {
+		Reviews []struct {
+			UserID int32  `json:"user_id"`
+			Rating int32  `json:"rating"`
+			Text   string `json:"text"`
+		} `json:"reviews"`
 	}
+
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if len(in) == 0 {
+
+	if len(in.Reviews) == 0 {
 		return nil, invalid("Пустой список отзывов")
 	}
-	if len(in) > 1000 {
+	if len(in.Reviews) > 1000 {
 		return nil, invalid("Не более 1000 отзывов за раз")
 	}
-	for _, v := range in {
+	for _, v := range in.Reviews {
 		if v.Rating < 1 || v.Rating > 5 || utf8.RuneCountInString(v.Text) > 4000 {
 			return nil, invalid("Оценка 1–5, текст до 4000 символов")
 		}
 	}
 
 	ctx := r.Context()
-
-	// 1. PostgreSQL-проверка статуса события.
 	e, err := currentSnapshot(ctx, s.db, r.id, "")
 	if err != nil {
 		return nil, err
@@ -329,103 +370,99 @@ func (s *server) addReviewsBulk(r request) (any, error) {
 
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	// ============================================================
-	// BulkWrite #1 — reviews: InsertOneModel (тип 1)
-	// unordered: частичный успех лучше полного отказа.
-	// ============================================================
-	reviewModels := make([]mongo.WriteModel, 0, len(in))
-	for _, v := range in {
-		reviewModels = append(reviewModels, mongo.NewInsertOneModel().SetDocument(bson.M{
-			"_id":           bson.NewObjectID(),
-			"event_id":      int32(r.id),
-			"user_id":       v.UserID,
-			"rating":        v.Rating,
-			"text":          v.Text,
-			"helpful_votes": int32(0),
-			"schemaVersion": int32(1),
-			"created_at":    now,
-		}))
+	// 2. Формируем модели для BulkWrite
+	reviewModels := make([]mongo.WriteModel, 0, len(in.Reviews))
+	for _, v := range in.Reviews {
+		model := mongo.NewUpdateOneModel().
+			SetFilter(bson.M{
+				"event_id": int32(r.id),
+				"user_id":  v.UserID,
+			}).
+			SetUpdate(bson.M{
+				"$set": bson.M{
+					"rating":        v.Rating,
+					"text":          v.Text,
+					"schemaVersion": int32(1),
+				},
+				"$setOnInsert": bson.M{
+					"_id":           bson.NewObjectID(),
+					"helpful_votes": int32(0),
+					"created_at":    now,
+				},
+			}).
+			SetUpsert(true) // Идемпотентность!
+
+		reviewModels = append(reviewModels, model)
 	}
 
-	reviewOpts := options.BulkWrite().SetOrdered(false)
-	reviewRes, reviewErr := s.content.Collection("reviews").BulkWrite(ctx, reviewModels, reviewOpts)
+	// 3. ОБЁРТКА ТРАНЗАКЦИИ (была пропущена в вашем фрагменте)
+	result, err := s.withMongoTransaction(ctx, func(sessionCtx context.Context) (any, error) {
+		reviewsColl := s.content.Collection("reviews")
+		pagesColl := s.content.Collection("event_pages")
 
-	// Обработка частичных ошибок reviews.
-	var bulkErr *mongo.BulkWriteException
-	partial := false
-	if reviewErr != nil {
-		if errors.As(reviewErr, &bulkErr) {
-			partial = true
-		} else {
-			return nil, contentError(reviewErr)
+		// Операция 1: BulkWrite для reviews (unordered для частичного успеха)
+		reviewOpts := options.BulkWrite().SetOrdered(false)
+		reviewRes, reviewErr := reviewsColl.BulkWrite(sessionCtx, reviewModels, reviewOpts)
+
+		var bulkErr *mongo.BulkWriteException
+		if reviewErr != nil {
+			if !errors.As(reviewErr, &bulkErr) {
+				return nil, contentError(reviewErr) // Критическая ошибка, откат транзакции
+			}
+			// Если это BulkWriteException, продолжаем, чтобы обновить рейтинг на основе успешных вставок
 		}
-	}
 
-	inserted := int64(0)
-	if reviewRes != nil {
-		inserted = reviewRes.InsertedCount
-	}
+		inserted := int64(0)
+		if reviewRes != nil {
+			inserted = reviewRes.UpsertedCount + reviewRes.ModifiedCount
+		}
 
-	// 2. Пересчёт рейтинга по reviews (после вставок).
-	score, err := s.reviewRating(ctx, r.id)
+		// Операция 2: Пересчёт рейтинга ВНУТРИ транзакции
+		score, err := s.reviewRatingInSession(sessionCtx, r.id)
+		if err != nil {
+			return nil, err
+		}
+
+		// Операция 3: BulkWrite для event_pages (ordered=true, так как документ один)
+		eventModels := []mongo.WriteModel{
+			mongo.NewUpdateOneModel().
+				SetFilter(bson.M{"_id": r.id}).
+				SetUpdate(bson.M{"$set": bson.M{
+					"rating":    score,
+					"event":     e,
+					"synced_at": now,
+				}}),
+		}
+
+		eventOpts := options.BulkWrite().SetOrdered(true)
+		_, eventErr := pagesColl.BulkWrite(sessionCtx, eventModels, eventOpts)
+		if eventErr != nil {
+			return nil, contentError(eventErr) // Ошибка кэша критична, откатываем всё
+		}
+
+		// 4. Формируем итоговый ответ
+		resultMap := map[string]any{
+			"processed": inserted,
+			"rating":    score,
+		}
+
+		if bulkErr != nil && len(bulkErr.WriteErrors) > 0 {
+			writeErrors := make([]map[string]any, 0, len(bulkErr.WriteErrors))
+			for _, we := range bulkErr.WriteErrors {
+				writeErrors = append(writeErrors, map[string]any{
+					"index":   we.Index,
+					"code":    we.Code,
+					"message": we.Message,
+				})
+			}
+			resultMap["errors"] = writeErrors
+		}
+
+		return resultMap, nil
+	})
+
 	if err != nil {
 		return nil, err
-	}
-
-	// ============================================================
-	// BulkWrite #2 — event_pages: UpdateOneModel (тип 2)
-	// ordered: один документ, порядок не важен; но ordered = true,
-	// чтобы при ошибке сразу вернуть её (критичный кэш).
-	// ============================================================
-	eventModels := []mongo.WriteModel{
-		mongo.NewUpdateOneModel().
-			SetFilter(bson.M{"_id": r.id}).
-			SetUpdate(bson.M{"$set": bson.M{
-				"rating":    score,
-				"event":     e,
-				"synced_at": now,
-			}}),
-	}
-
-	eventOpts := options.BulkWrite().SetOrdered(true)
-	eventRes, eventErr := s.content.Collection("event_pages").BulkWrite(ctx, eventModels, eventOpts)
-	if eventErr != nil {
-		// event_pages критичнее: если кэш не обновился — вернуть ошибку.
-		return nil, contentError(eventErr)
-	}
-
-	updated := int64(0)
-	if eventRes != nil {
-		updated = eventRes.ModifiedCount
-	}
-
-	// ============================================================
-	// Ответ: результат обеих операций + частичные ошибки.
-	// ============================================================
-	result := map[string]any{
-		"inserted": inserted, // сколько отзывов вставлено в reviews
-		"updated":  updated,  // сколько документов обновлено в event_pages
-		"rating":   score,    // новый кэш рейтинга
-	}
-
-	if partial {
-		writeErrors := make([]map[string]any, 0, len(bulkErr.WriteErrors)+1)
-		for _, we := range bulkErr.WriteErrors {
-			writeErrors = append(writeErrors, map[string]any{
-				"index":   we.Index,
-				"code":    we.Code,
-				"message": we.Message,
-			})
-		}
-		// Ошибки записи на уровне replica set (write concern).
-		if bulkErr.WriteConcernError != nil {
-			writeErrors = append(writeErrors, map[string]any{
-				"code":    bulkErr.WriteConcernError.Code,
-				"message": bulkErr.WriteConcernError.Message,
-				"type":    "write_concern",
-			})
-		}
-		result["errors"] = writeErrors
 	}
 
 	return result, nil

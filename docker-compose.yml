@@ -64,8 +64,18 @@ services:
   mongo:
     image: mongo:7.0
     container_name: poster-mongo
-    # Документное хранилище контента (Sprint 5, документная модель).
-    # Источник истины по событиям, заказам и билетам остаётся в PostgreSQL.
+    # Генерируем keyfile при первом запуске, если его нет, и передаём его в mongod
+    entrypoint: 
+      - bash
+      - -c
+      - |
+        if [ ! -f /data/db/keyfile ]; then
+          openssl rand -base64 756 > /data/db/keyfile
+          chmod 400 /data/db/keyfile
+          chown 999:999 /data/db/keyfile
+        fi
+        exec docker-entrypoint.sh "$$@"
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/data/db/keyfile"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-poster}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD in .env}

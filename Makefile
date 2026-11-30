@@ -362,4 +362,12 @@ report-refresh:
 report-rebuild:
 	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
 
+connect:
+	@docker exec -it poster-mongo mongosh -u poster -p "change_me_mongo " --authenticationDatabase admin poster_content
+
+# Запуск API с поддержкой транзакций (Replica Set + правильный authSource)
+run-rs: env
+	@echo "🚀 Запуск API с поддержкой Replica Set и правильным MONGO_URI..."
+	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
+
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild

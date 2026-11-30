@@ -105,6 +105,8 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("PUT "+base+"/events/{id}/page", "organizer", 200, s.savePage)
 	route("GET "+base+"/events/{id}/reviews", "", 200, s.reviews)
 	route("POST "+base+"/events/{id}/reviews", "user", 201, s.addReview)
+
+	route("POST "+base+"/events/{id}/reviews/bulk", "user", 200, s.addReviewsBulk)
 	protection := http.NewCrossOriginProtection()
 	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, forbidden) }))
 	return protection.Handler(mux)
@@ -158,7 +160,7 @@ func writeError(w http.ResponseWriter, err error) {
 		if pg != nil {
 			log.Printf("Ошибка БД: SQLSTATE %s", pg.Code)
 		} else {
-			log.Printf("Внутренняя ошибка: %T", err)
+			log.Printf("🚨 Внутренняя ошибка MongoDB: %v", err)
 		}
 		p = &problem{500, "internal_error", "Внутренняя ошибка сервера"}
 	}
@@ -267,6 +269,7 @@ func (s *server) ready(r request) (any, error) {
 		return nil, &problem{503, "unavailable", "PostgreSQL недоступен"}
 	}
 	if err := s.content.Client().Ping(ctx, nil); err != nil {
+		log.Printf("🚨 РЕАЛЬНАЯ ОШИБКА MONGODB: %v", err)
 		return nil, mongoUnavailable
 	}
 	if err := s.cache.Ping(ctx).Err(); err != nil {
