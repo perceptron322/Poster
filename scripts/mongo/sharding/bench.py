@@ -3,6 +3,7 @@
 
 import json
 import math
+import os
 import random
 import statistics
 import time
@@ -23,7 +24,7 @@ WORKERS = 16
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 client = MongoClient(
-    "mongodb://127.0.0.1:27107",
+    f"mongodb://127.0.0.1:{os.environ.get('SHARD_ROUTER_PORT', '27107')}",
     serverSelectionTimeoutMS=60000,
 )
 

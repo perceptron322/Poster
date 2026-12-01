@@ -28,6 +28,7 @@ check-env:
 
 help:
 	@echo "Доступные команды:"
+	@echo "  make mongo-sharding-failover — отказ primary обоих шардов и полное отключение s2"
 	@echo "  make setup            — первый запуск: .env, pre-commit хук, БД и миграции"
 	@echo "  make env              — создать/дополнить .env из .env.example случайными паролями"
 	@echo "  make ha-lab-env       — то же для scripts/ha-lab/.env"
@@ -352,6 +353,10 @@ mongo-transaction-server-retry:
 
 mongo-read-preference-demo:
 	@bash scripts/mongo-rs/run-read-preference-demo.sh
+
+.PHONY: mongo-sharding-failover
+mongo-sharding-failover:
+	@bash scripts/mongo/sharding/failover.sh
 
 report:seed-gen mongo-seed
 	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
