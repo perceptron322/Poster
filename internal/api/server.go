@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/perceptron322/poster/docs"
@@ -25,6 +26,7 @@ import (
 type server struct {
 	db           *sql.DB
 	content      *mongo.Database
+	cache        *redis.Client
 	secureCookie bool
 }
 
@@ -37,8 +39,8 @@ type request struct {
 
 type handler func(request) (any, error)
 
-func New(db *sql.DB, content *mongo.Database, secureCookie bool) http.Handler {
-	s := server{db: db, content: content, secureCookie: secureCookie}
+func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie bool) http.Handler {
+	s := server{db: db, content: content, cache: cache, secureCookie: secureCookie}
 	mux := http.NewServeMux()
 	docs.Register(mux)
 	route := func(pattern, role string, status int, fn handler) {
@@ -86,12 +88,15 @@ func New(db *sql.DB, content *mongo.Database, secureCookie bool) http.Handler {
 	route("GET "+base+"/locations", "", 200, s.locations)
 	route("GET "+base+"/locations/{id}/bookings", "", 200, s.bookings)
 	route("GET "+base+"/events", "", 200, s.catalog)
+	route("GET "+base+"/events/popular", "", 200, s.popularEvents)
 	route("GET "+base+"/events/{id}", "", 200, s.publicEvent)
 	route("GET "+base+"/me/events", "organizer", 200, s.myEvents)
 	route("POST "+base+"/events", "organizer", 201, s.createEvent)
 	route("PATCH "+base+"/events/{id}", "organizer", 200, s.editEvent)
 	route("POST "+base+"/events/{id}/cancel", "organizer", 200, s.cancelEvent)
 	route("POST "+base+"/orders", "user", 201, s.purchase)
+	route("POST "+base+"/events/{id}/reservations", "user", 201, s.reserveTicket)
+	route("DELETE "+base+"/events/{id}/reservations", "user", 204, s.releaseTicket)
 	route("GET "+base+"/me/orders", "user", 200, s.orders)
 	route("GET "+base+"/me/orders/{id}", "user", 200, s.myOrder)
 	route("POST "+base+"/me/orders/{id}/refunds", "user", 200, s.refund)
@@ -100,6 +105,8 @@ func New(db *sql.DB, content *mongo.Database, secureCookie bool) http.Handler {
 	route("PUT "+base+"/events/{id}/page", "organizer", 200, s.savePage)
 	route("GET "+base+"/events/{id}/reviews", "", 200, s.reviews)
 	route("POST "+base+"/events/{id}/reviews", "user", 201, s.addReview)
+
+	route("POST "+base+"/events/{id}/reviews/bulk", "user", 200, s.addReviewsBulk)
 	protection := http.NewCrossOriginProtection()
 	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, forbidden) }))
 	return protection.Handler(mux)
@@ -153,7 +160,7 @@ func writeError(w http.ResponseWriter, err error) {
 		if pg != nil {
 			log.Printf("Ошибка БД: SQLSTATE %s", pg.Code)
 		} else {
-			log.Printf("Внутренняя ошибка: %T", err)
+			log.Printf("🚨 Внутренняя ошибка MongoDB: %v", err)
 		}
 		p = &problem{500, "internal_error", "Внутренняя ошибка сервера"}
 	}
@@ -262,7 +269,11 @@ func (s *server) ready(r request) (any, error) {
 		return nil, &problem{503, "unavailable", "PostgreSQL недоступен"}
 	}
 	if err := s.content.Client().Ping(ctx, nil); err != nil {
+		log.Printf("🚨 РЕАЛЬНАЯ ОШИБКА MONGODB: %v", err)
 		return nil, mongoUnavailable
+	}
+	if err := s.cache.Ping(ctx).Err(); err != nil {
+		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
 	return map[string]string{"status": "ok"}, nil
 }

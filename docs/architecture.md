@@ -51,6 +51,6 @@ PostgreSQL хранит основные поля карточки, справо
 | --- | --- |
 | Публичный каталог | `GET /events`, `GET /events/{id}`, `GET /locations`, `GET /locations/{id}/bookings` |
 | Учётная запись | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /me` |
-| Покупатель и организатор | `POST /orders`, `GET /me/orders`, `GET /me/orders/{id}`, `POST /me/orders/{id}/refunds` |
+| Покупатель и организатор | `POST /orders`, `GET /me/orders`, `GET /me/orders/{id}`, `POST /me/orders/{id}/refunds`, `POST /events/{id}/reservations`, `DELETE /events/{id}/reservations` |
 | Организатор | `GET /me/events`, `POST /events`, `PATCH /events/{id}`, `POST /events/{id}/cancel` |
 | Контент | `GET /performers`, `GET /events/{id}/page`, `PUT /events/{id}/page`, `GET /events/{id}/reviews`, `POST /events/{id}/reviews` |
