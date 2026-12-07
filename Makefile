@@ -364,6 +364,7 @@ report:seed-gen mongo-seed
 report-refresh:
 	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
 
+
 report-rebuild:
 	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
 
@@ -374,6 +375,31 @@ connect:
 run-rs: env
 	@echo "🚀 Запуск API с поддержкой Replica Set и правильным MONGO_URI..."
 	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
+.PHONY: mongo-sharding-failover
+mongo-sharding-failover:
+	@bash scripts/mongo/sharding/failover.sh
+
+report:seed-gen mongo-seed
+	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
+
+report-refresh:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+report-rebuild:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+connect:
+	@docker exec -it poster-mongo mongosh -u poster -p "change_me_mongo" --authenticationDatabase admin poster_content
+
+# Запуск API с поддержкой транзакций (Replica Set + правильный authSource)
+run-rs: env
+	@echo "🚀 Запуск API с поддержкой Replica Set и правильным MONGO_URI..."
+	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
+
+.PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild test-redis-restart
+test-redis-restart:
+	@echo "Запуск проверки персистентности Redis..."
+	@./scripts/test-redis-persistence.sh
 
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild
 
