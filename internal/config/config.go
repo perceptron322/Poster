@@ -62,12 +62,23 @@ func mongoURI() string {
 	if uri := os.Getenv("MONGO_URI"); uri != "" {
 		return uri
 	}
-	u := url.URL{Scheme: "mongodb", Host: net.JoinHostPort(envOr("MONGO_HOST", "localhost"), envOr("MONGO_PORT", "27018"))}
+
+	u := url.URL{
+		Scheme: "mongodb",
+		Host: net.JoinHostPort(
+			envOr("MONGO_HOST", "localhost"),
+			envOr("MONGO_PORT", "27017"),
+		),
+		Path: "/" + envOr("MONGO_DB", "poster_content"),
+	}
+
 	if password := os.Getenv("MONGO_PASSWORD"); password != "" {
 		u.User = url.UserPassword(envOr("MONGO_USER", "poster"), password)
-		u.Path = "/"
-		u.RawQuery = "authSource=admin"
+		u.RawQuery = "authSource=admin&directConnection=true"
+	} else {
+		u.RawQuery = "directConnection=true"
 	}
+
 	return u.String()
 }
 
