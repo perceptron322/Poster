@@ -41,22 +41,26 @@ services:
         condition: service_healthy
       mongo-rs3:
         condition: service_healthy
-    entrypoint: ["/bin/bash", "-c"]
-    command: >
-      mongosh --host mongo-rs1:27017 --quiet --eval '
-      try {
-        rs.status();
-        print("Replica Set already initialized");
-      } catch (e) {
-        rs.initiate({
-          _id: "posterRS",
-          members: [
-            {_id: 0, host: "mongo-rs1:27017", priority: 2},
-            {_id: 1, host: "mongo-rs2:27017", priority: 1},
-            {_id: 2, host: "mongo-rs3:27017", priority: 1}
-          ]
-        });
-      }'
+    entrypoint: ["mongosh"]
+    command:
+      - --host
+      - mongo-rs1:27017
+      - --quiet
+      - --eval
+      - |
+        try {
+          rs.status();
+          print("Replica Set already initialized");
+        } catch (e) {
+          rs.initiate({
+            _id: "posterRS",
+            members: [
+              {_id: 0, host: "mongo-rs1:27017", priority: 2},
+              {_id: 1, host: "mongo-rs2:27017", priority: 1},
+              {_id: 2, host: "mongo-rs3:27017", priority: 1}
+            ]
+          });
+        }
     restart: "no"
 volumes:
   mongo_rs1:

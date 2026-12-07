@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
 )
 
 type ticket struct {
@@ -66,8 +69,9 @@ func (s *server) purchase(r request) (any, error) {
 		return nil, forbidden
 	}
 	var in struct {
-		EventID  int `json:"event_id"`
-		Quantity int `json:"quantity"`
+		EventID       int    `json:"event_id"`
+		Quantity      int    `json:"quantity"`
+		ReservationID string `json:"reservation_id"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -80,7 +84,21 @@ func (s *server) purchase(r request) (any, error) {
 		return nil, invalid("Некорректный Idempotency-Key")
 	}
 	ctx := r.Context()
-	return transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
+	reservationValue := ""
+	if in.ReservationID != "" {
+		reservationValue = fmt.Sprintf("%d:%s", r.user.ID, in.ReservationID)
+	}
+	activeReservation, reserveErr := s.cache.Get(ctx, ticketReservationKey(in.EventID)).Result()
+	if reserveErr != nil && reserveErr != redis.Nil {
+		return nil, &problem{503, "unavailable", "Redis недоступен"}
+	}
+	if activeReservation != "" && activeReservation != reservationValue {
+		return nil, conflict("Билет зарезервирован другим пользователем")
+	}
+	if in.ReservationID != "" && activeReservation != reservationValue {
+		return nil, conflict("Резервирование не найдено или истекло")
+	}
+	result, err := transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
 		e, err := lockEvent(ctx, tx, in.EventID)
 		if err != nil {
 			return order{}, err
@@ -121,6 +139,16 @@ func (s *server) purchase(r request) (any, error) {
 		}
 		return getOrder(ctx, tx, r.user.ID, id)
 	})
+	if err == nil {
+		s.invalidateEventCache(ctx, in.EventID)
+		if reservationValue != "" {
+			const script = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`
+			if e := s.cache.Eval(context.WithoutCancel(ctx), script, []string{ticketReservationKey(in.EventID)}, reservationValue).Err(); e != nil {
+				log.Printf("Redis: заказ подтверждён, но резерв мероприятия %d не очищен: %v", in.EventID, e)
+			}
+		}
+	}
+	return result, err
 }
 
 func (s *server) refund(r request) (any, error) {
@@ -141,7 +169,7 @@ func (s *server) refund(r request) (any, error) {
 		seen[id] = true
 	}
 	ctx := r.Context()
-	return transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
+	result, err := transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
 		var eventID int
 		err := tx.QueryRowContext(ctx, "SELECT event_id FROM orders WHERE order_id=$1 AND user_id=$2", r.id, r.user.ID).Scan(&eventID)
 		if err != nil {
@@ -177,4 +205,8 @@ func (s *server) refund(r request) (any, error) {
 		}
 		return getOrder(ctx, tx, r.user.ID, r.id)
 	})
+	if err == nil {
+		s.invalidateEventCache(ctx, result.EventID)
+	}
+	return result, err
 }

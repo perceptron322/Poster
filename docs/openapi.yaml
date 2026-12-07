@@ -289,13 +289,47 @@ paths:
         '400': {$ref: '#/components/responses/Error400'}
         '404': {$ref: '#/components/responses/Error404'}
         default: {$ref: '#/components/responses/Unexpected'}
+  /api/v1/events/{id}/reservations:
+    post:
+      tags: [Заказы]
+      operationId: reserveEventTicket
+      summary: Временно зарезервировать билет мероприятия
+      description: Создаёт эксклюзивный резерв на 15 минут. В текущей модели места не нумеруются, поэтому резерв действует на мероприятие.
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '201':
+          description: Резерв создан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TicketReservation'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '409': {$ref: '#/components/responses/Error409'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      tags: [Заказы]
+      operationId: releaseEventTicket
+      summary: Освободить свой резерв
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+        - name: reservation_id
+          in: query
+          required: true
+          schema: {type: string}
+      responses:
+        '204': {description: Резерв освобождён}
+        '401': {$ref: '#/components/responses/Error401'}
+        '409': {$ref: '#/components/responses/Error409'}
+        default: {$ref: '#/components/responses/Unexpected'}
   /api/v1/orders:
     post:
       tags: [Заказы]
       operationId: purchase
       summary: Купить от одного до пяти билетов
       description: |
-        Покупатель или организатор. Цена берётся из мероприятия. Повтор с тем же ключом, мероприятием и количеством возвращает тот же заказ в текущем состоянии. Новый набор параметров с использованным ключом даёт 409.
+        Покупатель или организатор. Цена берётся из мероприятия. При наличии активного резерва требуется передать его reservation_id. Повтор с тем же ключом, мероприятием и количеством возвращает тот же заказ в текущем состоянии. Новый набор параметров с использованным ключом даёт 409.
       security: [{session: []}]
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -498,6 +532,75 @@ paths:
         '415': {$ref: '#/components/responses/Error415'}
         '503': {$ref: '#/components/responses/Error503'}
         default: {$ref: '#/components/responses/Unexpected'}
+  /api/v1/events/{id}/reviews/bulk:
+    post:
+      tags: [Контент]
+      operationId: addEventReviewsBulk
+      summary: Пакетное добавление или обновление отзывов
+      description: |
+        Выполняет пакетную обработку (Bulk API) с использованием транзакции MongoDB.
+        Внутри одной безопасной транзакции с автоматическим повтором (retry) выполняются 
+        два типа операций:
+        1. Upsert (UpdateOne) документов в коллекции reviews (идемпотентная вставка/обновление).
+        2. UpdateOne документа в коллекции event_pages для атомарного пересчёта и обновления кэша рейтинга.
+        
+        Поддерживает частичный успех (unordered bulk): невалидные отзывы будут отклонены, 
+        но остальные обработаны. Ошибки возвращаются в массиве `errors` с указанием индекса.
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviews]
+              properties:
+                reviews:
+                  type: array
+                  description: Массив отзывов для пакетной обработки. Максимум 1000 элементов.
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [user_id, rating, text]
+                    properties:
+                      user_id: {$ref: '#/components/schemas/ID'}
+                      rating: {type: integer, minimum: 1, maximum: 5}
+                      text: {type: string, maxLength: 4000}
+      responses:
+        '200':
+          description: Запрос обработан. Возможен частичный успех.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [processed, rating]
+                properties:
+                  processed:
+                    type: integer
+                    description: Количество успешно вставленных или обновлённых отзывов
+                  rating:
+                    type: object
+                    description: Актуальный пересчитанный рейтинг мероприятия
+                    properties:
+                      count: {type: integer}
+                      avg: {type: number, nullable: true, minimum: 1, maximum: 5}
+                  errors:
+                    type: array
+                    description: Список ошибок для конкретных элементов исходного массива (при частичном успехе)
+                    items:
+                      type: object
+                      properties:
+                        index: {type: integer, description: Индекс элемента в исходном массиве запроса}
+                        code: {type: integer, description: Код ошибки MongoDB или приложения}
+                        message: {type: string}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '503': {$ref: '#/components/responses/Error503'}
+        default: {$ref: '#/components/responses/Unexpected'}
 components:
   securitySchemes:
     session:
@@ -685,6 +788,13 @@ components:
       properties:
         event_id: {$ref: '#/components/schemas/ID'}
         quantity: {type: integer, minimum: 1, maximum: 5}
+        reservation_id: {type: string, description: Токен активного резервирования}
+    TicketReservation:
+      type: object
+      required: [reservation_id, expires_at]
+      properties:
+        reservation_id: {type: string}
+        expires_at: {type: string, format: date-time}
     Refund:
       type: object
       additionalProperties: false

@@ -28,6 +28,7 @@ check-env:
 
 help:
 	@echo "Доступные команды:"
+	@echo "  make mongo-sharding-failover — отказ primary обоих шардов и полное отключение s2"
 	@echo "  make setup            — первый запуск: .env, pre-commit хук, БД и миграции"
 	@echo "  make env              — создать/дополнить .env из .env.example случайными паролями"
 	@echo "  make ha-lab-env       — то же для scripts/ha-lab/.env"
@@ -58,6 +59,8 @@ help:
 	@echo "  make mongo-queries    — демо-запросы scripts/mongo/queries/"
 	@echo "  make mongo-check      — проверки модели и сверка PostgreSQL ↔ MongoDB"
 	@echo "  make mongo-start      — только поднять контейнер MongoDB"
+	@echo "  make report-refresh   — пересчитать материализованный отчёт MongoDB"
+	@echo "  make report-rebuild   — полностью перестроить материализованный отчёт"
 	@echo ""
 	@echo "  make transactions     — выполнить транзакцию возврата билета из scripts/transactions/"
 	@echo "  make backup           — резервная копия БД и ролей в backups/"
@@ -351,4 +354,25 @@ mongo-transaction-server-retry:
 mongo-read-preference-demo:
 	@bash scripts/mongo-rs/run-read-preference-demo.sh
 
-.PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-queries mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo
+.PHONY: mongo-sharding-failover
+mongo-sharding-failover:
+	@bash scripts/mongo/sharding/failover.sh
+
+report:seed-gen mongo-seed
+	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
+
+report-refresh:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+report-rebuild:
+	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
+
+connect:
+	@docker exec -it poster-mongo mongosh -u poster -p "change_me_mongo " --authenticationDatabase admin poster_content
+
+# Запуск API с поддержкой транзакций (Replica Set + правильный authSource)
+run-rs: env
+	@echo "🚀 Запуск API с поддержкой Replica Set и правильным MONGO_URI..."
+	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
+
+.PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild

@@ -1,0 +1,1040 @@
+{
+  "mongodb": "7.0.45",
+  "pymongo": "4.10.1",
+  "seed_documents": 20000,
+  "insert_documents": 10000,
+  "workers": 16,
+  "write_concern": {
+    "w": "majority",
+    "j": true
+  },
+  "date": "2026-11-30",
+  "runs": [
+    {
+      "repeat": 1,
+      "candidate": "ranged",
+      "key": {
+        "_id": 1
+      },
+      "before": {
+        "s1": {
+          "documents": 10000,
+          "storage_bytes": 446464,
+          "index_bytes": 540672
+        },
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1269760,
+          "index_bytes": 917504
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 20000,
+          "storage_bytes": 2576384,
+          "index_bytes": 2457600
+        },
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1269760,
+          "index_bytes": 917504
+        }
+      },
+      "insert_by_shard": {
+        "s1": 10000,
+        "s2": 0
+      },
+      "chunks_before": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 1
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 35
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.474681,
+          "ops_s": 1616.37,
+          "p50_ms": 9.145,
+          "p95_ms": 17.575,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 3.027459,
+          "ops_s": 660.62,
+          "p50_ms": 21.167,
+          "p95_ms": 48.817,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 6.923961,
+          "ops_s": 1444.26,
+          "p50_ms": 10.382,
+          "p95_ms": 17.344,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "repeat": 2,
+      "candidate": "ranged",
+      "key": {
+        "_id": 1
+      },
+      "before": {
+        "s1": {
+          "documents": 10000,
+          "storage_bytes": 995328,
+          "index_bytes": 950272
+        },
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1269760,
+          "index_bytes": 983040
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 20000,
+          "storage_bytes": 2846720,
+          "index_bytes": 2330624
+        },
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1269760,
+          "index_bytes": 983040
+        }
+      },
+      "insert_by_shard": {
+        "s1": 10000,
+        "s2": 0
+      },
+      "chunks_before": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 0
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 35
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.47361,
+          "ops_s": 1617.07,
+          "p50_ms": 9.184,
+          "p95_ms": 17.216,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 2.82426,
+          "ops_s": 708.15,
+          "p50_ms": 20.412,
+          "p95_ms": 44.151,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 6.87375,
+          "ops_s": 1454.81,
+          "p50_ms": 10.422,
+          "p95_ms": 16.808,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "repeat": 3,
+      "candidate": "ranged",
+      "key": {
+        "_id": 1
+      },
+      "before": {
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1302528,
+          "index_bytes": 1044480
+        },
+        "s1": {
+          "documents": 10000,
+          "storage_bytes": 425984,
+          "index_bytes": 159744
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 20000,
+          "storage_bytes": 2883584,
+          "index_bytes": 2605056
+        },
+        "s2": {
+          "documents": 10000,
+          "storage_bytes": 1462272,
+          "index_bytes": 1347584
+        }
+      },
+      "insert_by_shard": {
+        "s1": 10000,
+        "s2": 0
+      },
+      "chunks_before": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 2,
+        "chunks_by_shard": {
+          "s2": 1,
+          "s1": 1
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberInt\": \"10001\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberInt\": \"10001\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 1
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 34
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.570628,
+          "ops_s": 1556.04,
+          "p50_ms": 9.417,
+          "p95_ms": 18.781,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 2.786291,
+          "ops_s": 717.8,
+          "p50_ms": 20.033,
+          "p95_ms": 42.995,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 7.345164,
+          "ops_s": 1361.44,
+          "p50_ms": 10.939,
+          "p95_ms": 18.631,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "repeat": 1,
+      "candidate": "hashed",
+      "key": {
+        "_id": "hashed"
+      },
+      "before": {
+        "s1": {
+          "documents": 9859,
+          "storage_bytes": 1277952,
+          "index_bytes": 1200128
+        },
+        "s2": {
+          "documents": 10141,
+          "storage_bytes": 1318912,
+          "index_bytes": 1224704
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 14779,
+          "storage_bytes": 2285568,
+          "index_bytes": 2801664
+        },
+        "s2": {
+          "documents": 15221,
+          "storage_bytes": 2101248,
+          "index_bytes": 2555904
+        }
+      },
+      "insert_by_shard": {
+        "s1": 4920,
+        "s2": 5080
+      },
+      "chunks_before": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 1
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 36
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s1",
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.509835,
+          "ops_s": 1593.73,
+          "p50_ms": 9.222,
+          "p95_ms": 18.021,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 2.894147,
+          "ops_s": 691.05,
+          "p50_ms": 20.718,
+          "p95_ms": 44.704,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 7.152667,
+          "ops_s": 1398.08,
+          "p50_ms": 10.768,
+          "p95_ms": 18.47,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "repeat": 2,
+      "candidate": "hashed",
+      "key": {
+        "_id": "hashed"
+      },
+      "before": {
+        "s1": {
+          "documents": 9859,
+          "storage_bytes": 1105920,
+          "index_bytes": 1257472
+        },
+        "s2": {
+          "documents": 10141,
+          "storage_bytes": 1474560,
+          "index_bytes": 1449984
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 14779,
+          "storage_bytes": 2109440,
+          "index_bytes": 1982464
+        },
+        "s2": {
+          "documents": 15221,
+          "storage_bytes": 1953792,
+          "index_bytes": 1826816
+        }
+      },
+      "insert_by_shard": {
+        "s1": 4920,
+        "s2": 5080
+      },
+      "chunks_before": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 1
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 31
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s1",
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.384046,
+          "ops_s": 1677.82,
+          "p50_ms": 8.776,
+          "p95_ms": 16.419,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 2.928301,
+          "ops_s": 682.99,
+          "p50_ms": 20.755,
+          "p95_ms": 46.28,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 7.281783,
+          "ops_s": 1373.29,
+          "p50_ms": 10.969,
+          "p95_ms": 18.805,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "repeat": 3,
+      "candidate": "hashed",
+      "key": {
+        "_id": "hashed"
+      },
+      "before": {
+        "s1": {
+          "documents": 9859,
+          "storage_bytes": 1134592,
+          "index_bytes": 1294336
+        },
+        "s2": {
+          "documents": 10141,
+          "storage_bytes": 1474560,
+          "index_bytes": 1159168
+        }
+      },
+      "after": {
+        "s1": {
+          "documents": 14779,
+          "storage_bytes": 1929216,
+          "index_bytes": 1982464
+        },
+        "s2": {
+          "documents": 15221,
+          "storage_bytes": 1990656,
+          "index_bytes": 2002944
+        }
+      },
+      "insert_by_shard": {
+        "s1": 4920,
+        "s2": 5080
+      },
+      "chunks_before": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "chunks_after": {
+        "total_chunks": 4,
+        "chunks_by_shard": {
+          "s2": 2,
+          "s1": 2
+        },
+        "ranges": [
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$minKey\": 1}}",
+            "max": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}"
+          },
+          {
+            "shard": "s2",
+            "min": "{\"_id\": {\"$numberLong\": \"-4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"0\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"0\"}}",
+            "max": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}"
+          },
+          {
+            "shard": "s1",
+            "min": "{\"_id\": {\"$numberLong\": \"4611686018427387902\"}}",
+            "max": "{\"_id\": {\"$maxKey\": 1}}"
+          }
+        ]
+      },
+      "query_comparison": {
+        "targeted_by_id": {
+          "filter": {
+            "_id": 100
+          },
+          "explain": {
+            "shards": [
+              "s2"
+            ],
+            "nReturned": 1,
+            "totalDocsExamined": 1,
+            "totalKeysExamined": 1,
+            "executionTimeMillis": 0
+          }
+        },
+        "range_by_id": {
+          "filter": {
+            "_id": {
+              "$gte": 100,
+              "$lt": 200
+            }
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 100,
+            "totalDocsExamined": 100,
+            "totalKeysExamined": 100,
+            "executionTimeMillis": 1
+          }
+        },
+        "scatter_gather_by_event_type": {
+          "filter": {
+            "event.type": "concert"
+          },
+          "explain": {
+            "shards": [
+              "s1",
+              "s2"
+            ],
+            "nReturned": 30000,
+            "totalDocsExamined": 30000,
+            "totalKeysExamined": 30000,
+            "executionTimeMillis": 33
+          }
+        }
+      },
+      "routing": {
+        "point": [
+          "s2"
+        ],
+        "range": [
+          "s1",
+          "s2"
+        ],
+        "scatter_gather": [
+          "s1",
+          "s2"
+        ]
+      },
+      "metrics": {
+        "point_read": {
+          "operations": 4000,
+          "seconds": 2.48404,
+          "ops_s": 1610.28,
+          "p50_ms": 9.166,
+          "p95_ms": 17.695,
+          "errors": 0
+        },
+        "range_read": {
+          "operations": 2000,
+          "seconds": 2.973712,
+          "ops_s": 672.56,
+          "p50_ms": 21.134,
+          "p95_ms": 46.86,
+          "errors": 0
+        },
+        "insert": {
+          "operations": 10000,
+          "seconds": 7.125603,
+          "ops_s": 1403.39,
+          "p50_ms": 10.721,
+          "p95_ms": 18.472,
+          "errors": 0
+        }
+      }
+    }
+  ],
+  "notes": [
+    "Сформировано из результатов шести прогонов, переданных пользователем 30.11.2026.",
+    "Docker version, commit и точное время запуска не были зафиксированы.",
+    "executionTimeMillis является значением explain и зависит от состояния стенда."
+  ],
+  "date_utc": null
+}
