@@ -20,6 +20,7 @@ type ticket struct {
 	Price  string `json:"price"`
 	Status string `json:"status"`
 }
+
 type order struct {
 	ID         int       `json:"id"`
 	EventID    int       `json:"event_id"`
@@ -44,12 +45,15 @@ func scanOrder(row scanner) (order, error) {
 	}
 	return o, err
 }
+
 func getOrder(ctx context.Context, db reader, userID, id int) (order, error) {
 	return scanOrder(db.QueryRowContext(ctx, orderSelect+" AND o.order_id=$2", userID, id))
 }
+
 func (s *server) myOrder(r request) (any, error) {
 	return getOrder(r.Context(), s.db, r.user.ID, r.id)
 }
+
 func (s *server) orders(r request) (any, error) {
 	limit, offset, err := pagination(r)
 	if err != nil {
@@ -83,21 +87,27 @@ func (s *server) purchase(r request) (any, error) {
 	if key != "" && !purchaseKey.MatchString(key) {
 		return nil, invalid("Некорректный Idempotency-Key")
 	}
+
 	ctx := r.Context()
+
+	// ИСПРАВЛЕНИЕ 1: Используем новый ключ, включающий userID
+	reservationKey := ticketReservationKey(in.EventID, r.user.ID)
 	reservationValue := ""
 	if in.ReservationID != "" {
 		reservationValue = fmt.Sprintf("%d:%s", r.user.ID, in.ReservationID)
 	}
-	activeReservation, reserveErr := s.cache.Get(ctx, ticketReservationKey(in.EventID)).Result()
+
+	// ИСПРАВЛЕНИЕ 2: Проверяем конкретный ключ пользователя, а не общий ключ события
+	activeReservation, reserveErr := s.cache.Get(ctx, reservationKey).Result()
 	if reserveErr != nil && reserveErr != redis.Nil {
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
-	if activeReservation != "" && activeReservation != reservationValue {
-		return nil, conflict("Билет зарезервирован другим пользователем")
-	}
+
+	// Если пользователь передал reservation_id, он должен совпадать с тем, что в Redis
 	if in.ReservationID != "" && activeReservation != reservationValue {
 		return nil, conflict("Резервирование не найдено или истекло")
 	}
+
 	result, err := transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
 		e, err := lockEvent(ctx, tx, in.EventID)
 		if err != nil {
@@ -139,11 +149,15 @@ func (s *server) purchase(r request) (any, error) {
 		}
 		return getOrder(ctx, tx, r.user.ID, id)
 	})
+
 	if err == nil {
 		s.invalidateEventCache(ctx, in.EventID)
+
+		// ИСПРАВЛЕНИЕ 3: Очищаем резерв только если покупка прошла успешно,
+		// используя правильный ключ и проверяя значение (защита от race condition)
 		if reservationValue != "" {
-			const script = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`
-			if e := s.cache.Eval(context.WithoutCancel(ctx), script, []string{ticketReservationKey(in.EventID)}, reservationValue).Err(); e != nil {
+			const cleanupScript = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`
+			if e := s.cache.Eval(context.WithoutCancel(ctx), cleanupScript, []string{reservationKey}, reservationValue).Err(); e != nil {
 				log.Printf("Redis: заказ подтверждён, но резерв мероприятия %d не очищен: %v", in.EventID, e)
 			}
 		}
@@ -182,13 +196,13 @@ func (s *server) refund(r request) (any, error) {
 		if err := e.active(); err != nil {
 			return order{}, err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE tickets t SET status='returned' FROM orders o
+		res, err := tx.ExecContext(ctx, `UPDATE tickets t SET status='returned' FROM orders o
 			WHERE t.order_id=o.order_id AND o.order_id=$1 AND o.status='paid'
 			AND t.status='valid' AND t.ticket_id=ANY($2::int[])`, r.id, pq.Array(in.IDs))
 		if err != nil {
 			return order{}, err
 		}
-		n, err := result.RowsAffected()
+		n, err := res.RowsAffected()
 		if err != nil {
 			return order{}, err
 		}

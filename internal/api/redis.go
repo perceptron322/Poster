@@ -15,19 +15,86 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-const eventCacheTTL = time.Minute
-const ticketReservationTTL = 15 * time.Minute
+// =============================================================================
+// КОНСТАНТЫ И LUA-СКРИПТЫ (Атомарная критическая операция)
+// =============================================================================
 
-func eventCacheKey(id int) string        { return "poster:cache:event:v1:" + strconv.Itoa(id) }
-func ticketReservationKey(id int) string { return fmt.Sprintf("poster:reservation:event:%d", id) }
+const (
+	eventCacheTTL        = time.Minute
+	ticketReservationTTL = 15 * time.Minute
+	eventReportCacheKey  = "poster:cache:report:events:v1"
+	eventReportCacheTTL  = 10 * time.Minute
+)
 
-func (s *server) invalidateTicketReservation(ctx context.Context, id int) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
-	if err := s.cache.Del(ctx, ticketReservationKey(id)).Err(); err != nil {
-		log.Printf("Redis: не удалось сбросить резерв мероприятия %d: %v", id, err)
-	}
+const reserveScriptBody = `
+	local stock_key = KEYS[1]
+	local booking_key = KEYS[2]
+	local quantity = tonumber(ARGV[1])
+	local ttl = tonumber(ARGV[2])
+	local booking_value = ARGV[3]
+
+	if redis.call('EXISTS', booking_key) == 1 then
+		return {err = "already_booked"}
+	end
+
+	local available = tonumber(redis.call('HGET', stock_key, 'available'))
+	if not available or available < quantity then
+		return {err = "not_enough_tickets"}
+	end
+
+	redis.call('HINCRBY', stock_key, 'available', -quantity)
+	redis.call('SET', booking_key, booking_value, 'EX', ttl)
+
+	return {ok = "success"}
+`
+
+const releaseScriptBody = `
+	local stock_key = KEYS[1]
+	local booking_key = KEYS[2]
+	local want_value = ARGV[1]
+	local quantity = tonumber(ARGV[2])
+
+	if redis.call('GET', booking_key) == want_value then
+		redis.call('DEL', booking_key)
+		redis.call('HINCRBY', stock_key, 'available', quantity)
+		return 1
+	end
+	return 0
+`
+
+var (
+	reserveLua *redis.Script
+	releaseLua *redis.Script
+)
+
+func init() {
+	reserveLua = redis.NewScript(reserveScriptBody)
+	releaseLua = redis.NewScript(releaseScriptBody)
 }
+
+// =============================================================================
+// ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ КЛЮЧЕЙ REDIS
+// =============================================================================
+
+func eventCacheKey(id int) string {
+	return "poster:cache:event:v1:" + strconv.Itoa(id)
+}
+
+func ticketReservationKey(eventID, userID int) string {
+	return fmt.Sprintf("poster:reservation:event:%d:user:%d", eventID, userID)
+}
+
+func eventStockKey(id int) string {
+	return fmt.Sprintf("poster:stock:event:%d", id)
+}
+
+func viewsKey(now time.Time) string {
+	return "poster:rank:event-views:" + now.UTC().Format("2006-01-02")
+}
+
+// =============================================================================
+// REDIS: БИЗНЕС-ЛОГИКА (Атомарное резервирование и кэширование)
+// =============================================================================
 
 type ticketReservation struct {
 	Token     string    `json:"reservation_id"`
@@ -36,6 +103,7 @@ type ticketReservation struct {
 
 func (s *server) reserveTicket(r request) (any, error) {
 	ctx := r.Context()
+
 	e, err := getEvent(ctx, s.db, r.id)
 	if err != nil {
 		return nil, err
@@ -43,40 +111,98 @@ func (s *server) reserveTicket(r request) (any, error) {
 	if e.Available < 1 {
 		return nil, conflict("Продажа закрыта или нет доступных билетов")
 	}
+
 	var raw [24]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
 	}
 	token := hex.EncodeToString(raw[:])
-	ok, err := s.cache.SetNX(ctx, ticketReservationKey(r.id), fmt.Sprintf("%d:%s", r.user.ID, token), ticketReservationTTL).Result()
+	bookingValue := fmt.Sprintf("%d:%s", r.user.ID, token)
+	quantity := 1
+
+	result, err := reserveLua.Run(ctx, s.cache, []string{
+		eventStockKey(r.id),
+		ticketReservationKey(r.id, r.user.ID),
+	}, quantity, int(ticketReservationTTL.Seconds()), bookingValue).Result()
+
 	if err != nil {
+		// Бизнес-ошибки из Lua: {err = "..."}
+		switch err.Error() {
+		case "already_booked":
+			return nil, conflict("Билет уже зарезервирован вами")
+		case "not_enough_tickets":
+			return nil, conflict("Билеты закончились в момент резервирования")
+		}
+		// Инфраструктурная ошибка Redis
+		log.Printf("reserveLua error: %v | stock=%s booking=%s qty=%d ttl=%d",
+			err, eventStockKey(r.id), ticketReservationKey(r.id, r.user.ID),
+			quantity, int(ticketReservationTTL.Seconds()))
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
-	if !ok {
-		return nil, conflict("Билет уже зарезервирован")
+
+	// Успех: {ok = "success"} → []interface{}{"ok", "success"} или "success"
+	switch v := result.(type) {
+	case string:
+		if v == "success" {
+			return ticketReservation{
+				Token:     token,
+				ExpiresAt: time.Now().Add(ticketReservationTTL).UTC(),
+			}, nil
+		}
+	case []interface{}:
+		if len(v) == 2 {
+			if k, _ := v[0].(string); k == "ok" {
+				return ticketReservation{
+					Token:     token,
+					ExpiresAt: time.Now().Add(ticketReservationTTL).UTC(),
+				}, nil
+			}
+		}
 	}
-	return ticketReservation{token, time.Now().Add(ticketReservationTTL).UTC()}, nil
+	log.Printf("reserveLua unexpected result: %T %v", result, result)
+	return nil, &problem{500, "internal_error", "Ошибка обработки резервирования"}
 }
 
 func (s *server) releaseTicket(r request) (any, error) {
 	token := r.URL.Query().Get("reservation_id")
 	want := fmt.Sprintf("%d:%s", r.user.ID, token)
-	const script = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`
-	n, err := s.cache.Eval(r.Context(), script, []string{ticketReservationKey(r.id)}, want).Int()
+	quantity := 1
+
+	n, err := releaseLua.Run(r.Context(), s.cache, []string{
+		eventStockKey(r.id),
+		ticketReservationKey(r.id, r.user.ID),
+	}, want, quantity).Int()
+
 	if err != nil {
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
+
 	if n == 0 {
-		return nil, conflict("Резервирование не найдено или истекло")
+		return nil, conflict("Резервирование не найдено, истекло или принадлежит другому пользователю")
 	}
+
 	return nil, nil
 }
 
-// cachedPublicEvent uses cache-aside: PostgreSQL is always the source of truth.
-// Cache errors deliberately do not make the public catalogue unavailable.
+func (s *server) invalidateTicketReservation(ctx context.Context, id int) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+
+	iter := s.cache.Scan(ctx, 0, fmt.Sprintf("poster:reservation:event:%d:*", id), 100).Iterator()
+	for iter.Next(ctx) {
+		if err := s.cache.Del(ctx, iter.Val()).Err(); err != nil {
+			log.Printf("Redis: не удалось сбросить резерв мероприятия %d: %v", id, err)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		log.Printf("Redis: ошибка сканирования резервов мероприятия %d: %v", id, err)
+	}
+}
+
 func (s *server) cachedPublicEvent(r request) (any, error) {
 	ctx := r.Context()
 	var e event
+
 	body, err := s.cache.Get(ctx, eventCacheKey(r.id)).Bytes()
 	if err == nil {
 		if err := json.Unmarshal(body, &e); err == nil {
@@ -92,11 +218,13 @@ func (s *server) cachedPublicEvent(r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	if body, err := json.Marshal(e); err == nil {
 		if err := s.cache.Set(ctx, eventCacheKey(e.ID), body, eventCacheTTL).Err(); err != nil {
 			log.Printf("Redis: не удалось сохранить кэш мероприятия %d: %v", e.ID, err)
 		}
 	}
+
 	s.recordEventView(ctx, e.ID)
 	return e, nil
 }
@@ -114,16 +242,11 @@ type popularEvent struct {
 	Views   int64 `json:"views"`
 }
 
-func viewsKey(now time.Time) string {
-	return "poster:rank:event-views:" + now.UTC().Format("2006-01-02")
-}
-
-// recordEventView is an ephemeral domain metric, not a source of ticketing data.
 func (s *server) recordEventView(ctx context.Context, id int) {
 	now := time.Now().UTC()
 	key := viewsKey(now)
-	// Keep one daily ranking through the following two full UTC days.
 	expires := time.Date(now.Year(), now.Month(), now.Day()+3, 0, 0, 0, 0, time.UTC)
+
 	pipe := s.cache.Pipeline()
 	pipe.ZIncrBy(ctx, key, 1, strconv.Itoa(id))
 	pipe.ExpireAt(ctx, key, expires)
@@ -137,10 +260,12 @@ func (s *server) popularEvents(r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	values, err := s.cache.ZRevRangeWithScores(r.Context(), viewsKey(time.Now()), int64(offset), int64(offset+limit-1)).Result()
 	if err != nil {
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
+
 	items := make([]popularEvent, 0, len(values))
 	for _, value := range values {
 		id, err := strconv.Atoi(value.Member.(string))
@@ -153,10 +278,10 @@ func (s *server) popularEvents(r request) (any, error) {
 	return items, nil
 }
 
-const eventReportCacheKey = "poster:cache:report:events:v1"
-const eventReportCacheTTL = 10 * time.Minute
+// =============================================================================
+// MONGODB: КЭШИРОВАНИЕ ОТЧЁТА (Cache-Aside)
+// =============================================================================
 
-// eventReport — материализованный отчёт из MongoDB.
 type eventReport struct {
 	ByType           []bson.M  `bson:"by_type" json:"by_type"`
 	ByRatingBucket   []bson.M  `bson:"by_rating_bucket" json:"by_rating_bucket"`
@@ -165,7 +290,6 @@ type eventReport struct {
 	SourceCollection string    `bson:"source_collection" json:"source_collection"`
 }
 
-// cachedEventReport реализует cache-aside для материализованного отчёта.
 func (s *server) cachedEventReport(r request) (any, error) {
 	ctx := r.Context()
 	started := time.Now()
@@ -189,9 +313,9 @@ func (s *server) cachedEventReport(r request) (any, error) {
 		FindOne(ctx, bson.M{"_id": "summary"}).
 		Decode(&report)
 	if err != nil {
-    	log.Printf("Report MongoDB query failed: %v", err)
-    	return nil, contentError(err)
-}
+		log.Printf("Report MongoDB query failed: %v", err)
+		return nil, contentError(err)
+	}
 
 	body, err = json.Marshal(report)
 	if err == nil {
