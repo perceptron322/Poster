@@ -401,6 +401,14 @@ test-redis-restart:
 	@echo "Запуск проверки персистентности Redis..."
 	@./scripts/test-redis-persistence.sh
 
+.PHONY: test-integration
+test-integration: ## Все интеграционные тесты (PostgreSQL + MongoDB + Redis)
+	go test -v ./internal/api -run "Test(AuthAndEventCRUD|AtomicReservationFlow)"
+
+.PHONY: test-integration-count
+test-integration-count: ## Проверка изоляции (двойной прогон)
+	go test -v ./internal/api -run "Test(AuthAndEventCRUD|AtomicReservationFlow)" -count=2
+
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild
 
 .PHONY: cache-lab-setup cache-lab-check cache-lab-down cache-lab-benchmark

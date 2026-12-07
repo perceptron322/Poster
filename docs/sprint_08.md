@@ -5,3 +5,14 @@
 # Как проверить:
 make test-redis-restart — автоматическая проверка успешного восстановления данных из AOF после перезапуска контейнера.
 curl -X POST http://localhost:8081/api/v1/events/1/reservations -b cookies.txt — первый запрос вернёт 201 Created, а повторный тем же пользователем мгновенно вернёт 409 Conflict, подтверждая работу атомарной блокировки.
+
+
+## Интеграционное тестирование
+Реализован полноценный интеграционный тест TestReservationIntegrationScenario в internal/api/integration_test.go.
+Что проверяет: Полный HTTP-цикл: регистрация → создание события → инициализация Redis → успешное резервирование (201) → защита от дублей (409) → освобождение резерва (204) → проверка восстановления стока в Redis.
+Как запустить: make setup (для поднятия БД), затем go test -v ./internal/api -run TestReservationIntegrationScenario.
+Тест использует реальные подключения к PostgreSQL, MongoDB и Redis, эмулируя поведение реального клиента через httptest.Server.
+
+make test-integration     ## Интеграционные тесты HTTP-сценариев (CRUD + атомарное резервирование)
+
+make test-integration-count      ## Проверка идемпотентности: те же тесты дважды подряд (-count=2)
