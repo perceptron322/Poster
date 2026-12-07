@@ -136,7 +136,7 @@ test-api: build
 	python3 scripts/test-api.py
 
 run:
-	go run ./cmd/api
+	env -u MONGO_URI go run ./cmd/api
 
 build:
 	go build -o bin/api ./cmd/api
@@ -376,3 +376,55 @@ run-rs: env
 	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
 
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild
+
+.PHONY: cache-lab-setup cache-lab-check cache-lab-down cache-lab-benchmark
+
+cache-lab-setup:
+	@echo "== Запуск MongoDB, Redis и PostgreSQL =="
+	docker compose up -d --wait db mongo redis
+
+	@echo "== Инициализация Replica Set =="
+	$(MONGOSH) /scripts/mongo/cache_lab_init_rs.js
+
+	@echo "== Ожидание PRIMARY =="
+	@attempt=0; \
+	until docker compose exec -T mongo sh -c 'mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$$MONGO_INITDB_DATABASE" --eval "quit(db.hello().isWritablePrimary ? 0 : 1)"' >/dev/null 2>&1; do \
+		attempt=$$((attempt+1)); \
+		if [ $$attempt -ge 60 ]; then echo "MongoDB не перешла в PRIMARY"; exit 1; fi; \
+		sleep 1; \
+	done
+
+	@echo "== Подготовка схемы =="
+	$(MAKE) mongo-schema
+
+	@echo "== Проверка данных перед seed =="
+	@state="$$($(MONGOSH) /scripts/mongo/cache_lab_seed_guard.js | tail -n 1)"; \
+	case "$$state" in \
+		CACHE_LAB_SEED_STATE=EMPTY) \
+			echo "Коллекции пустые — запускаем seed"; \
+			$(MAKE) mongo-seed ;; \
+		CACHE_LAB_SEED_STATE=READY) \
+			echo "Данные уже существуют — seed пропускаем" ;; \
+		*) \
+			echo "Неполное состояние MongoDB. Автоматический seed отменён"; \
+			exit 1 ;; \
+	esac
+
+	@echo "== Формирование материализованного отчёта =="
+	$(MAKE) report-refresh
+
+	@echo "== Проверка окружения =="
+	$(MAKE) cache-lab-check
+
+cache-lab-check:
+	@echo "== Redis =="
+	@docker compose exec -T redis redis-cli ping | grep -qx PONG
+	@echo "Redis: PONG"
+	@echo "== MongoDB и материализованный отчёт =="
+	$(MONGOSH) /scripts/mongo/cache_lab_verify.js
+
+cache-lab-down:
+	docker compose stop mongo redis db
+	
+cache-lab-benchmark:
+	bash scripts/cache/benchmark.sh

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const eventCacheTTL = time.Minute
@@ -150,4 +151,55 @@ func (s *server) popularEvents(r request) (any, error) {
 		items = append(items, popularEvent{EventID: id, Views: int64(value.Score)})
 	}
 	return items, nil
+}
+
+const eventReportCacheKey = "poster:cache:report:events:v1"
+const eventReportCacheTTL = 10 * time.Minute
+
+// eventReport — материализованный отчёт из MongoDB.
+type eventReport struct {
+	ByType           []bson.M  `bson:"by_type" json:"by_type"`
+	ByRatingBucket   []bson.M  `bson:"by_rating_bucket" json:"by_rating_bucket"`
+	TopRatedEvents   []bson.M  `bson:"top_rated_events" json:"top_rated_events"`
+	RefreshedAt      time.Time `bson:"refreshed_at" json:"refreshed_at"`
+	SourceCollection string    `bson:"source_collection" json:"source_collection"`
+}
+
+// cachedEventReport реализует cache-aside для материализованного отчёта.
+func (s *server) cachedEventReport(r request) (any, error) {
+	ctx := r.Context()
+	started := time.Now()
+
+	body, err := s.cache.Get(ctx, eventReportCacheKey).Bytes()
+	if err == nil {
+		var report eventReport
+		if json.Unmarshal(body, &report) == nil {
+			log.Printf("Report cache HIT duration=%s", time.Since(started))
+			return report, nil
+		}
+		log.Printf("Redis: повреждён кэш отчёта")
+	} else if !errors.Is(err, redis.Nil) {
+		log.Printf("Redis: кэш отчёта недоступен: %v", err)
+	}
+
+	log.Printf("Report cache MISS")
+
+	var report eventReport
+	err = s.content.Collection("event_report_summary").
+		FindOne(ctx, bson.M{"_id": "summary"}).
+		Decode(&report)
+	if err != nil {
+    	log.Printf("Report MongoDB query failed: %v", err)
+    	return nil, contentError(err)
+}
+
+	body, err = json.Marshal(report)
+	if err == nil {
+		if err := s.cache.Set(ctx, eventReportCacheKey, body, eventReportCacheTTL).Err(); err != nil {
+			log.Printf("Redis: не удалось сохранить кэш отчёта: %v", err)
+		}
+	}
+
+	log.Printf("Report loaded from MongoDB duration=%s", time.Since(started))
+	return report, nil
 }

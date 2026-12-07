@@ -89,6 +89,7 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("GET "+base+"/locations/{id}/bookings", "", 200, s.bookings)
 	route("GET "+base+"/events", "", 200, s.catalog)
 	route("GET "+base+"/events/popular", "", 200, s.popularEvents)
+	route("GET "+base+"/reports/events", "", 200, s.cachedEventReport)
 	route("GET "+base+"/events/{id}", "", 200, s.publicEvent)
 	route("GET "+base+"/me/events", "organizer", 200, s.myEvents)
 	route("POST "+base+"/events", "organizer", 201, s.createEvent)
