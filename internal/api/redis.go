@@ -189,8 +189,9 @@ func (s *server) cachedEventReport(r request) (any, error) {
 		FindOne(ctx, bson.M{"_id": "summary"}).
 		Decode(&report)
 	if err != nil {
-		return nil, contentError(err)
-	}
+    	log.Printf("Report MongoDB query failed: %v", err)
+    	return nil, contentError(err)
+}
 
 	body, err = json.Marshal(report)
 	if err == nil {

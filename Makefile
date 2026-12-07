@@ -136,7 +136,7 @@ test-api: build
 	python3 scripts/test-api.py
 
 run:
-	go run ./cmd/api
+	env -u MONGO_URI go run ./cmd/api
 
 build:
 	go build -o bin/api ./cmd/api
@@ -377,7 +377,7 @@ run-rs: env
 
 .PHONY: mongo-up mongo-start mongo-shell mongo-schema mongo-seed mongo-migrate mongo-migrate-performers-reviews mongo-verify mongo-check mongo-transaction-demo mongo-transaction-server-retry mongo-read-preference-demo report-refresh report-rebuild
 
-.PHONY: cache-lab-setup cache-lab-check cache-lab-down
+.PHONY: cache-lab-setup cache-lab-check cache-lab-down cache-lab-benchmark
 
 cache-lab-setup:
 	@echo "== Запуск MongoDB, Redis и PostgreSQL =="
@@ -426,3 +426,5 @@ cache-lab-check:
 cache-lab-down:
 	docker compose stop mongo redis db
 	
+cache-lab-benchmark:
+	bash scripts/cache/benchmark.sh
