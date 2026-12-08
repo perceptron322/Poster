@@ -11,20 +11,20 @@ import { ImageHelper } from '../../utils/image.helper';
   template: `
     <div class="container">
       <h2 style="font-family: sans-serif;">Афиша мероприятий</h2>
-      
+
       @if (loading) { <p>Загрузка...</p> }
-      @if (!loading && events.length === 0) { 
-        <p style="color: #666;">Мероприятий пока нет.</p> 
+      @if (!loading && events.length === 0) {
+        <p style="color: #666;">Мероприятий пока нет.</p>
       }
-      
+
       <div class="event-grid">
         @for (event of events; track event.id) {
           <div class="event-card">
-            <img 
-              [src]="getImageUrl(event.cover)" 
+            <img
+              [src]="getImageUrl(event.cover)"
               (error)="onImageError($event)"
-              [alt]="event.title" 
-              class="cover" 
+              [alt]="event.title"
+              class="cover"
             />
             <div class="info">
               <h3>{{ event.title }}</h3>
@@ -57,10 +57,7 @@ export class EventListComponent implements OnInit {
 
   ngOnInit() {
     this.eventService.listEvents({ limit: 20 }).subscribe({
-      next: (data) => { 
-        this.events = data; 
-        this.loading = false; 
-      },
+      next: (data) => { this.events = data; this.loading = false; },
       error: () => { this.loading = false; }
     });
   }

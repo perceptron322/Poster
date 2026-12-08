@@ -12,8 +12,11 @@ import { CommonModule } from '@angular/common';
     <tui-root>
       <nav style="background: #1976d2; color: white; padding: 16px; display: flex; justify-content: space-between; align-items: center; font-family: sans-serif;">
         <a routerLink="/" style="color: white; text-decoration: none; font-weight: bold; font-size: 1.2em;">Poster Афиша</a>
-        <div style="display: flex; gap: 16px;">
+        <div style="display: flex; gap: 16px; align-items: center;">
           @if (currentUser$ | async; as user) {
+            @if (user.role === 'organizer') {
+              <a routerLink="/organizer/dashboard" style="color: #fff; text-decoration: none; font-weight: 500; background: rgba(255,255,255,0.2); padding: 6px 12px; border-radius: 6px;">Кабинет организатора</a>
+            }
             <a routerLink="/profile" style="color: white; text-decoration: none;">Профиль</a>
             <span style="color: #e3f2fd;">{{ user.name }}</span>
           } @else {
@@ -22,6 +25,7 @@ import { CommonModule } from '@angular/common';
           }
         </div>
       </nav>
+      <router-outlet></router-outlet>
       <router-outlet></router-outlet>
     </tui-root>
   `,

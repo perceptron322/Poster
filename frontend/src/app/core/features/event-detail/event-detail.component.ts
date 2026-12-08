@@ -13,11 +13,11 @@ import { AuthService } from '../../services/auth.service';
     <div class="container">
       @if (event) {
         <div class="header">
-          <img 
-            [src]="getImageUrl(event.cover)" 
+          <img
+            [src]="getImageUrl(event.cover)"
             (error)="onImageError($event)"
-            [alt]="event.title" 
-            class="cover-large" 
+            [alt]="event.title"
+            class="cover-large"
           />
           <div class="meta">
             <h1>{{ event.title }}</h1>
@@ -25,7 +25,7 @@ import { AuthService } from '../../services/auth.service';
             <p class="location">{{ event.location.name }}, {{ event.location.address }}</p>
             <p class="price">{{ event.ticket_price }} ₽</p>
             <p class="available">Доступно билетов: {{ event.available }}</p>
-            
+
             @if (currentUser) {
               <button (click)="buyTicket()" [disabled]="isPurchasing || event.available === 0" class="btn-buy">
                 {{ isPurchasing ? 'Оформление...' : 'Купить билет' }}
@@ -39,7 +39,7 @@ import { AuthService } from '../../services/auth.service';
         <div class="content">
           <h2>О мероприятии</h2>
           <p>{{ event.description }}</p>
-          
+
           @if (page) {
             @if (page.summary) {
               <div class="summary">
@@ -77,7 +77,7 @@ export class EventDetailComponent implements OnInit {
   page: EventPage | null = null;
   currentUser: any = null;
   isPurchasing = false;
-  
+
   private readonly fallbackImage = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='300'%3E%3Crect width='100%25' height='100%25' fill='%23e0e0e0'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-size='16' fill='%23757575'%3EНет изображения%3C/text%3E%3C/svg%3E";
 
   constructor(
@@ -89,7 +89,7 @@ export class EventDetailComponent implements OnInit {
 
   ngOnInit() {
     const id = Number(this.route.snapshot.paramMap.get('id'));
-    
+
     this.authService.currentUser$.subscribe(user => this.currentUser = user);
 
     this.eventService.getEvent(id).subscribe({
@@ -116,10 +116,10 @@ export class EventDetailComponent implements OnInit {
 
   buyTicket() {
     if (!this.event || !this.currentUser) return;
-    
+
     this.isPurchasing = true;
     const idempotencyKey = `buy-${this.event.id}-${Date.now()}-${Math.random().toString(36).substring(2)}`;
-    
+
     this.orderService.purchase(this.event.id, 1, idempotencyKey).subscribe({
       next: (order) => {
         this.isPurchasing = false;
