@@ -136,7 +136,7 @@ test-api: build
 	python3 scripts/test-api.py
 
 run:
-	env -u MONGO_URI go run ./cmd/api
+	set -a && . ./.env && set +a && go run ./cmd/api
 
 build:
 	go build -o bin/api ./cmd/api

@@ -5,8 +5,16 @@ import { RouterOutlet } from '@angular/router';
 @Component({
   selector: 'app-root',
   imports: [RouterOutlet, TuiRoot],
-  templateUrl: './app.html',
-  styleUrl: './app.scss',
+  template: `
+    <tui-root>
+      <h1 style="text-align: center; color: #1976d2; margin-top: 20px; font-family: sans-serif;">
+        ✅ Angular + Taiga UI успешно запущены!
+      </h1>
+
+      <router-outlet></router-outlet>
+    </tui-root>
+  `,
+  styles: [],
 })
 export class App {
   protected readonly title = signal('frontend');
