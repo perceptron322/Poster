@@ -1,17 +1,14 @@
 import { ApplicationConfig, provideZoneChangeDetection } from '@angular/core';
-import { provideRouter } from '@angular/router';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
-import { provideAnimations } from '@angular/platform-browser/animations'; // <-- ДОБАВИТЬ ЭТОТ ИМПОРТ
-import { provideTaiga } from '@taiga-ui/core';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { provideAnimations } from '@angular/platform-browser/animations'; // <-- ДОБАВИТЬ
 import { routes } from './app.routes';
-import { credentialsInterceptor } from './core/interceptors/credentials.interceptor';
+import { provideTaiga } from '@taiga-ui/core';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
-    provideRouter(routes),
-    provideHttpClient(withInterceptors([credentialsInterceptor])),
-    provideAnimations(), // <-- ДОБАВИТЬ ЭТОТ ПРОВАЙДЕР (обязательно для Taiga UI)
+    provideRouter(routes, withComponentInputBinding()),
+    provideAnimations(), // <-- ДОБАВИТЬ для работы transition-анимаций
     provideTaiga(),
-  ]
+  ],
 };
