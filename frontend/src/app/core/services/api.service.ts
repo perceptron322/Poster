@@ -35,4 +35,11 @@ export class ApiService {
       headers: headers
     });
   }
+  patch<T>(url: string, body?: any, headers?: HttpHeaders): Observable<T> {
+    return this.http.patch<T>(`${this.baseUrl}${url}`, body, { withCredentials: true, headers });
+  }
+
+  delete<T>(url: string, headers?: HttpHeaders): Observable<T> {
+    return this.http.delete<T>(`${this.baseUrl}${url}`, { withCredentials: true, headers });
+  }
 }

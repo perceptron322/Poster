@@ -7,6 +7,7 @@ export interface Order {
   id: number;
   event_id: number;
   event_title: string;
+  created_at: string;
   status: 'pending' | 'paid' | 'refunded' | 'cancelled';
   total_price: string;
   tickets: { id: number; price: string; status: string }[];
@@ -18,11 +19,18 @@ export class OrderService {
 
   purchase(eventId: number, quantity: number, idempotencyKey: string): Observable<Order> {
     const headers = new HttpHeaders({ 'Idempotency-Key': idempotencyKey });
-    // Теперь этот вызов с 3 аргументами работает корректно
     return this.api.post<Order>('/orders', { event_id: eventId, quantity }, headers);
   }
 
-  getMyOrders(): Observable<Order[]> {
-    return this.api.get<Order[]>('/me/orders');
+  getMyOrders(params?: any): Observable<Order[]> {
+    return this.api.get<Order[]>('/me/orders', params);
+  }
+
+  getOrder(id: number): Observable<Order> {
+    return this.api.get<Order>(`/me/orders/${id}`);
+  }
+
+  refundOrder(orderId: number, ticketIds: number[]): Observable<Order> {
+    return this.api.post<Order>(`/me/orders/${orderId}/refunds`, { ticket_ids: ticketIds });
   }
 }
