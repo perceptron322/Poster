@@ -1,7 +1,6 @@
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { TuiBreadcrumbs } from '@taiga-ui/kit';
-import { TuiIcon } from '@taiga-ui/core';
+import { RouterLink } from '@angular/router';
 
 export interface BreadcrumbItem {
   title: string;
@@ -11,27 +10,31 @@ export interface BreadcrumbItem {
 @Component({
   selector: 'app-event-breadcrumbs',
   standalone: true,
-  imports: [CommonModule, TuiBreadcrumbs, TuiIcon],
+  imports: [CommonModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <nav aria-label="Breadcrumb" class="breadcrumbs-nav">
-      <tui-icon icon="@tui.chevron-left" style="font-size: 16px; color: var(--text-secondary);"></tui-icon>
-      <tui-breadcrumbs 
-        [items]="items" 
-        [more]="moreTemplate"
-        class="breadcrumbs-list">
-      </tui-breadcrumbs>
+      @for (item of breadcrumbItems; track item.title; let last = $last) {
+        @if (!last) {
+          <a [routerLink]="item.routerLink" class="crumb">{{ item.title }}</a>
+          <span class="sep">/</span>
+        } @else {
+          <span class="crumb current">{{ item.title }}</span>
+        }
+      }
     </nav>
-
-    <ng-template #moreTemplate let-items>
-      <span tuiLink>Ещё {{ items.length }}</span>
-    </ng-template>
   `,
   styles: [`
-    .breadcrumbs-nav { display: flex; align-items: center; gap: 4px; margin-bottom: 16px; color: var(--text-secondary); }
-    .breadcrumbs-list { font-size: 14px; }
+    .breadcrumbs-nav { display: flex; align-items: center; gap: 4px; margin-bottom: 16px; color: var(--text-secondary, #6e6e73); }
+    .crumb { color: inherit; text-decoration: none; }
+    .crumb:hover { text-decoration: underline; }
+    .crumb.current { color: var(--text-primary, #1d1d1f); font-weight: 500; }
+    .sep { opacity: 0.5; }
   `]
 })
 export class EventBreadcrumbsComponent {
-  @Input({ required: true }) items: BreadcrumbItem[] = [];
+  @Input({ required: true }) set items(value: BreadcrumbItem[]) {
+    this.breadcrumbItems = value;
+  }
+  protected breadcrumbItems: BreadcrumbItem[] = [];
 }

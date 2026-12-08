@@ -1,15 +1,23 @@
+// src/app/shared/components/countdown-timer/countdown-timer.component.ts
 import { Component, Input, OnInit, OnDestroy, ChangeDetectionStrategy, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { TuiIcon } from '@taiga-ui/core'; // ИСПРАВЛЕНО: добавлен импорт
 import { interval, map, takeWhile, tap } from 'rxjs';
 
 @Component({
   selector: 'app-countdown-timer',
   standalone: true,
-  imports: [CommonModule],
+  imports: [
+    CommonModule,
+    TuiIcon // ИСПРАВЛЕНО: добавлено в imports
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (isExpired()) {
-      <span class="timer expired">Время бронирования истекло</span>
+      <span class="timer expired">
+        <tui-icon icon="@tui.clock" style="font-size: 16px; margin-right: 4px;"></tui-icon>
+        Время бронирования истекло
+      </span>
     } @else {
       <span class="timer">
         <tui-icon icon="@tui.clock" style="font-size: 16px; margin-right: 4px;"></tui-icon>
@@ -18,7 +26,7 @@ import { interval, map, takeWhile, tap } from 'rxjs';
     }
   `,
   styles: [`
-    .timer { display: inline-flex; align-items: center; color: #f59e0b; font-size: 14px; }
+    .timer { display: inline-flex; align-items: center; color: #f59e0b; font-size: 14px; font-weight: 500; }
     .timer.expired { color: #ef4444; }
   `]
 })
@@ -40,8 +48,6 @@ export class CountdownTimerComponent implements OnInit, OnDestroy {
         if (diff <= 0) {
           this.isExpired.set(true);
           this.timeLeft.set('00:00');
-          // Здесь можно эмитнуть событие @Output() expired = new EventEmitter()
-          // и перенаправить пользователя или очистить корзину
         } else {
           const minutes = Math.floor(diff / 60000);
           const seconds = Math.floor((diff % 60000) / 1000);
