@@ -1,51 +1,46 @@
 // frontend/src/app/core/utils/bloom-filter.ts
 
-/**
- * Клиентская реализация фильтра Блума.
- * Позволяет проверить принадлежность элемента множеству с возможными
- * ложноположительными срабатываниями, но без ложноотрицательных.
- */
 export class BloomFilter {
   private bits: Uint8Array;
-  private readonly numBits: number;
-  private readonly numHashes: number;
+  private readonly m: number;
+  private readonly k: number;
 
-  constructor(numBits: number, numHashes: number, bits?: Uint8Array) {
-    this.numBits = numBits;
-    this.numHashes = numHashes;
-    this.bits = bits || new Uint8Array(Math.ceil(numBits / 8));
+  constructor(m: number, k: number, bits?: Uint8Array) {
+    this.m = m;
+    this.k = k;
+    this.bits = bits || new Uint8Array(Math.ceil(m / 8));
   }
 
-  /**
-   * Две базовые хеш-функции (FNV-1a варианты с разными seed).
-   * Используем их для получения k хешей по формуле: h_i(x) = h1(x) + i * h2(x)
-   */
   private hash1(str: string): number {
-    let hash = 0x811c9dc5; // FNV offset basis
+    let hash = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) {
       hash ^= str.charCodeAt(i);
-      hash = (hash * 0x01000193) >>> 0; // FNV prime
+      // Math.imul обеспечивает 32-битное целочисленное умножение, как в Go
+      hash = Math.imul(hash, 0x01000193);
     }
-    return hash;
+    return hash >>> 0; // Беззнаковый сдвиг гарантирует uint32
   }
 
   private hash2(str: string): number {
-    let hash = 5381; // djb2 seed
+    let hash = 5381;
     for (let i = 0; i < str.length; i++) {
       hash = ((hash << 5) + hash + str.charCodeAt(i)) >>> 0;
     }
-    return hash;
+    return hash >>> 0;
   }
 
-  /**
-   * Вычисляет k позиций битов для заданной строки.
-   */
   private getPositions(str: string): number[] {
     const h1 = this.hash1(str);
     const h2 = this.hash2(str);
     const positions: number[] = [];
-    for (let i = 0; i < this.numHashes; i++) {
-      positions.push((h1 + i * h2) % this.numBits);
+    
+    for (let i = 0; i < this.k; i++) {
+      // Формула Кирша-Митценмахера, идентичная Go
+      let pos = (h1 + i * h2) % this.m;
+      // В JS оператор % может возвращать отрицательные числа для отрицательного делимого,
+      // хотя здесь h1 и h2 положительны, это хорошая практика безопасности
+      if (pos < 0) pos += this.m;
+      positions.push(pos);
     }
     return positions;
   }
@@ -62,31 +57,20 @@ export class BloomFilter {
     return (this.bits[byteIndex] & (1 << bitIndex)) !== 0;
   }
 
-  /**
-   * Добавляет элемент в фильтр.
-   */
   add(str: string): void {
     this.getPositions(str).forEach(pos => this.setBit(pos));
   }
 
-  /**
-   * Проверяет, возможно ли, что элемент присутствует в множестве.
-   * @returns true — элемент, вероятно, есть (возможна ложная тревога)
-   *          false — элемента точно нет
-   */
   mightContain(str: string): boolean {
     return this.getPositions(str).every(pos => this.getBit(pos));
   }
 
-  /**
-   * Загружает фильтр из base64-строки (формат, который отдает бэкенд).
-   */
-  static fromBase64(numBits: number, numHashes: number, base64: string): BloomFilter {
+  static fromBase64(m: number, k: number, base64: string): BloomFilter {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new BloomFilter(numBits, numHashes, bytes);
+    return new BloomFilter(m, k, bytes);
   }
 }

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
+	"math"
 	"mime"
 	"net/http"
 	"reflect"
@@ -21,18 +23,70 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/perceptron322/poster/docs"
-
-	"github.com/bits-and-blooms/bloom/v3"
 )
+
+// CustomBloomFilter — наша собственная, кросс-языковая реализация
+type CustomBloomFilter struct {
+	bits []byte
+	m    uint
+	k    uint
+}
+
+func NewCustomBloomFilter(expectedItems uint, fpRate float64) *CustomBloomFilter {
+	m := uint(math.Ceil(-1 * float64(expectedItems) * math.Log(fpRate) / math.Pow(math.Log(2), 2)))
+	k := uint(math.Ceil(math.Log(2) * float64(m) / float64(expectedItems)))
+	if m == 0 {
+		m = 1
+	}
+	if k == 0 {
+		k = 1
+	}
+
+	return &CustomBloomFilter{
+		bits: make([]byte, (m+7)/8),
+		m:    m,
+		k:    k,
+	}
+}
+
+func hash1(str string) uint32 {
+	var hash uint32 = 0x811c9dc5
+	for i := 0; i < len(str); i++ {
+		hash ^= uint32(str[i])
+		hash *= 0x01000193
+	}
+	return hash
+}
+
+func hash2(str string) uint32 {
+	var hash uint32 = 5381
+	for i := 0; i < len(str); i++ {
+		hash = ((hash << 5) + hash) + uint32(str[i])
+	}
+	return hash
+}
+
+func (f *CustomBloomFilter) Add(str string) {
+	h1 := hash1(str)
+	h2 := hash2(str)
+	for i := uint(0); i < f.k; i++ {
+		pos := (h1 + uint32(i)*h2) % uint32(f.m)
+		byteIndex := pos / 8
+		bitIndex := pos % 8
+		f.bits[byteIndex] |= (1 << bitIndex)
+	}
+}
+
+func (f *CustomBloomFilter) ToBase64() string {
+	return base64.StdEncoding.EncodeToString(f.bits)
+}
 
 type server struct {
 	db           *sql.DB
 	content      *mongo.Database
 	cache        *redis.Client
 	secureCookie bool
-	emailBloom   *bloom.BloomFilter
-	bloomM       uint
-	bloomK       uint
+	emailBloom   *CustomBloomFilter // 🔥 Используем нашу реализацию
 }
 
 type request struct {
@@ -45,20 +99,14 @@ type request struct {
 type handler func(request) (any, error)
 
 func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie bool) http.Handler {
-
-	expectedUsers := uint(100000)
-	falsePositiveRate := 0.01
-	m, k := bloom.EstimateParameters(expectedUsers, falsePositiveRate)
-
 	s := server{
 		db:           db,
 		content:      content,
 		cache:        cache,
 		secureCookie: secureCookie,
-		emailBloom:   bloom.New(m, k), // Создаем фильтр
-		bloomM:       m,
-		bloomK:       k,
+		emailBloom:   NewCustomBloomFilter(100000, 0.01),
 	}
+
 	s.loadExistingEmailsToBloom()
 
 	mux := http.NewServeMux()
@@ -128,8 +176,8 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("GET "+base+"/events/{id}/reviews", "", 200, s.reviews)
 	route("POST "+base+"/events/{id}/reviews", "user", 201, s.addReview)
 	route("GET "+base+"/auth/email-bloom", "", 200, s.emailBloomFilter)
-
 	route("POST "+base+"/events/{id}/reviews/bulk", "user", 200, s.addReviewsBulk)
+
 	protection := http.NewCrossOriginProtection()
 	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, forbidden) }))
 	return protection.Handler(mux)
@@ -138,7 +186,7 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 func (s *server) loadExistingEmailsToBloom() {
 	rows, err := s.db.QueryContext(context.Background(), "SELECT lower(email) FROM users")
 	if err != nil {
-		log.Printf("⚠️ Не удалось загрузить email в фильтр Блума: %v", err)
+		log.Printf("⚠️ Не удалось загрузить email в фильтр: %v", err)
 		return
 	}
 	defer rows.Close()
@@ -147,11 +195,19 @@ func (s *server) loadExistingEmailsToBloom() {
 	for rows.Next() {
 		var email string
 		if err := rows.Scan(&email); err == nil {
-			s.emailBloom.Add([]byte(email))
+			s.emailBloom.Add(strings.TrimSpace(email))
 			count++
 		}
 	}
-	log.Printf("✅ Фильтр Блума инициализирован: загружено %d email-адресов (m=%d, k=%d)", count, s.bloomM, s.bloomK)
+	log.Printf("✅ Собственный фильтр Блума инициализирован: загружено %d email-ов (m=%d, k=%d)", count, s.emailBloom.m, s.emailBloom.k)
+}
+
+func (s *server) emailBloomFilter(r request) (any, error) {
+	return map[string]any{
+		"num_bits":    s.emailBloom.m,
+		"num_hashes":  s.emailBloom.k,
+		"bits_base64": s.emailBloom.ToBase64(),
+	}, nil
 }
 
 type problem struct {
@@ -168,6 +224,7 @@ var (
 	unauthorized = &problem{401, "unauthorized", "Требуется вход в систему"}
 	forbidden    = &problem{403, "forbidden", "Недостаточно прав"}
 	missing      = &problem{404, "not_found", "Объект не найден"}
+	// ❌ mongoUnavailable УДАЛЕН ОТСЮДА, так как он уже объявлен в content.go
 )
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -198,7 +255,6 @@ func writeError(w http.ResponseWriter, err error) {
 		}
 	}
 	if p == nil {
-		// SQL diagnostics can contain request data. Log the type and SQLSTATE only.
 		if pg != nil {
 			log.Printf("Ошибка БД: SQLSTATE %s", pg.Code)
 		} else {
@@ -226,8 +282,6 @@ func decode(r request, dst any) error {
 	if !utf8.Valid(body) || json.Unmarshal(body, &fields) != nil || len(fields) == 0 {
 		return invalid("Ожидается непустой объект JSON")
 	}
-	// encoding/json also accepts case-insensitive matches. The contract uses
-	// exact field names so a misspelled field cannot silently change a request.
 	typ := reflect.TypeOf(dst).Elem()
 	for i := 0; i < typ.NumField(); i++ {
 		key := typ.Field(i).Tag.Get("json")
@@ -312,7 +366,7 @@ func (s *server) ready(r request) (any, error) {
 	}
 	if err := s.content.Client().Ping(ctx, nil); err != nil {
 		log.Printf("🚨 РЕАЛЬНАЯ ОШИБКА MONGODB: %v", err)
-		return nil, mongoUnavailable
+		return nil, mongoUnavailable // Эта переменная берется из content.go
 	}
 	if err := s.cache.Ping(ctx).Err(); err != nil {
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
