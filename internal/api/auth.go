@@ -1,17 +1,21 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"math"
 	"net/http"
 	"net/mail"
 	"strings"
+	// Можно убрать, если не используется напрямую здесь, но оставим для ясности
 )
 
 type user struct {
@@ -113,6 +117,9 @@ func (s *server) register(r request) (any, error) {
 		if err != nil {
 			return u, err
 		}
+
+		s.emailBloom.Add([]byte(in.Email))
+
 		token, err = newSession(r.Context(), tx, u.ID)
 		return u, err
 	})
@@ -166,4 +173,28 @@ func (s *server) logout(r request) (any, error) {
 		s.cookie(r, "", -1)
 	}
 	return nil, err
+}
+
+func (s *server) emailBloomFilter(r request) (any, error) {
+	var buf bytes.Buffer
+	if _, err := s.emailBloom.WriteTo(&buf); err != nil {
+		return nil, err
+	}
+
+	n := float64(s.emailBloom.ApproximatedSize()) // приблизительное число элементов
+	m := float64(s.emailBloom.Cap())              // число бит
+	k := float64(s.emailBloom.K())                // число хеш-функций
+
+	fpRate := 0.0
+	if m > 0 && k > 0 {
+		fpRate = math.Pow(1-math.Exp(-k*n/m), k)
+	}
+
+	return map[string]any{
+		"num_bits":            s.bloomM,
+		"num_hashes":          s.bloomK,
+		"bits_base64":         base64.StdEncoding.EncodeToString(buf.Bytes()),
+		"items":               s.emailBloom.ApproximatedSize(),
+		"false_positive_rate": fpRate,
+	}, nil
 }

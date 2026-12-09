@@ -21,6 +21,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/perceptron322/poster/docs"
+
+	"github.com/bits-and-blooms/bloom/v3"
 )
 
 type server struct {
@@ -28,6 +30,9 @@ type server struct {
 	content      *mongo.Database
 	cache        *redis.Client
 	secureCookie bool
+	emailBloom   *bloom.BloomFilter
+	bloomM       uint
+	bloomK       uint
 }
 
 type request struct {
@@ -40,9 +45,25 @@ type request struct {
 type handler func(request) (any, error)
 
 func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie bool) http.Handler {
-	s := server{db: db, content: content, cache: cache, secureCookie: secureCookie}
+
+	expectedUsers := uint(100000)
+	falsePositiveRate := 0.01
+	m, k := bloom.EstimateParameters(expectedUsers, falsePositiveRate)
+
+	s := server{
+		db:           db,
+		content:      content,
+		cache:        cache,
+		secureCookie: secureCookie,
+		emailBloom:   bloom.New(m, k), // Создаем фильтр
+		bloomM:       m,
+		bloomK:       k,
+	}
+	s.loadExistingEmailsToBloom()
+
 	mux := http.NewServeMux()
 	docs.Register(mux)
+
 	route := func(pattern, role string, status int, fn handler) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 			r := request{Request: req, writer: w}
@@ -106,11 +127,31 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("PUT "+base+"/events/{id}/page", "organizer", 200, s.savePage)
 	route("GET "+base+"/events/{id}/reviews", "", 200, s.reviews)
 	route("POST "+base+"/events/{id}/reviews", "user", 201, s.addReview)
+	route("GET "+base+"/auth/email-bloom", "", 200, s.emailBloomFilter)
 
 	route("POST "+base+"/events/{id}/reviews/bulk", "user", 200, s.addReviewsBulk)
 	protection := http.NewCrossOriginProtection()
 	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, forbidden) }))
 	return protection.Handler(mux)
+}
+
+func (s *server) loadExistingEmailsToBloom() {
+	rows, err := s.db.QueryContext(context.Background(), "SELECT lower(email) FROM users")
+	if err != nil {
+		log.Printf("⚠️ Не удалось загрузить email в фильтр Блума: %v", err)
+		return
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err == nil {
+			s.emailBloom.Add([]byte(email))
+			count++
+		}
+	}
+	log.Printf("✅ Фильтр Блума инициализирован: загружено %d email-адресов (m=%d, k=%d)", count, s.bloomM, s.bloomK)
 }
 
 type problem struct {
