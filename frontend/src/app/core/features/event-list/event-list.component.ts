@@ -1,7 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { EventService, Event } from '../../services/event.service';
+import { EventService, EventModel } from '../../services/event.service';
 import { ImageHelper } from '../../utils/image.helper';
 
 @Component({
@@ -50,7 +50,7 @@ import { ImageHelper } from '../../utils/image.helper';
   `]
 })
 export class EventListComponent implements OnInit {
-  events: Event[] = [];
+  events: EventModel[] = [];
   loading = true;
 
   constructor(private eventService: EventService) {}

@@ -1,27 +1,29 @@
 import { Component, inject, OnInit, ChangeDetectionStrategy, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
-import { TuiButton, TuiTitle, TuiAlertService } from '@taiga-ui/core';
-import { EventService, EventDto } from '../../../../core/services/event.service';
+import { TuiButton, TuiNotificationService } from '@taiga-ui/core';
+// TuiTitle — только если реально есть в @taiga-ui/core, иначе уберите
+import { EventService, EventModel } from '../../../../core/services/event.service';
 import { MyEventCardComponent } from '../../components/my-event-card/my-event-card.component';
 import { EmptyStateComponent } from '../../../../shared/components/empty-state/empty-state.component';
 
 @Component({
-  selector: 'app-organizer-dashboard', standalone: true,
-  imports: [CommonModule, RouterLink, TuiButton, TuiTitle, MyEventCardComponent, EmptyStateComponent],
+  selector: 'app-organizer-dashboard',
+  standalone: true,
+  imports: [CommonModule, RouterLink, TuiButton, MyEventCardComponent, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="dashboard-container">
       <header class="dashboard-header">
         <div>
-          <h1 tuiTitle="l">Кабинет организатора</h1>
+          <h1>Кабинет организатора</h1>
           <p class="subtitle">Управляйте мероприятиями и продажами</p>
         </div>
         <a routerLink="/organizer/events/create" tuiButton appearance="primary" size="m">+ Создать мероприятие</a>
       </header>
 
       <section class="events-section">
-        <h2 tuiTitle="m">Мои мероприятия</h2>
+        <h2>Мои мероприятия</h2>
         @if (isLoading()) {
           <div class="events-grid">@for (i of [1,2,3]; track i) { <app-my-event-card [isLoading]="true" /> }</div>
         } @else if (events().length > 0) {
@@ -47,9 +49,9 @@ import { EmptyStateComponent } from '../../../../shared/components/empty-state/e
 export class OrganizerDashboardPage implements OnInit {
   private eventService = inject(EventService);
   private router = inject(Router);
-  private alerts = inject(TuiAlertService);
+  private alerts = inject(TuiNotificationService);
 
-  protected readonly events = signal<EventDto[]>([]);
+  protected readonly events = signal<EventModel[]>([]); 
   protected readonly isLoading = signal(true);
 
   ngOnInit() { this.loadEvents(); }
@@ -58,20 +60,26 @@ export class OrganizerDashboardPage implements OnInit {
     this.isLoading.set(true);
     this.eventService.getMyEvents().subscribe({
       next: (events) => { this.events.set(events); this.isLoading.set(false); },
-      error: () => { this.isLoading.set(false); this.alerts.open('Ошибка загрузки', { appearance: 'error' }); }
+      error: () => {
+        this.isLoading.set(false);
+        this.alerts.open('Ошибка загрузки', { appearance: 'error' }).subscribe();
+      }
     });
   }
 
-  onEdit(id: string) { this.router.navigate(['/organizer/events', id, 'edit']); }
-  onViewOrders(id: string) { this.router.navigate(['/organizer/events', id, 'orders']); }
+  onEdit(id: number) { this.router.navigate(['/organizer/events', id, 'edit']); }
+  onViewOrders(id: number) { this.router.navigate(['/organizer/events', id, 'orders']); }
   navigateToCreate() { this.router.navigate(['/organizer/events/create']); }
-  
-  onCancel(id: string) {
+
+  onCancel(id: number) {
     if (confirm('Отменить мероприятие? Все билеты будут возвращены.')) {
-      this.eventService.cancelEvent(id).subscribe({
-        next: () => { this.alerts.open('Мероприятие отменено', { appearance: 'success' }); this.loadEvents(); },
-        error: () => this.alerts.open('Ошибка отмены', { appearance: 'error' })
-      });
+        this.eventService.cancelEvent(id).subscribe({
+        next: () => {
+            this.alerts.open('Мероприятие отменено', { appearance: 'success' }).subscribe();
+            this.loadEvents();
+        },
+        error: () => this.alerts.open('Ошибка отмены', { appearance: 'error' }).subscribe()
+        });
     }
-  }
+    }
 }

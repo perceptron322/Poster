@@ -1,7 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { EventService, Event, EventPage } from '../../services/event.service';
+import { EventService, EventModel, EventPage } from '../../services/event.service';
 import { OrderService } from '../../services/order.service';
 import { AuthService } from '../../services/auth.service';
 
@@ -73,7 +73,7 @@ import { AuthService } from '../../services/auth.service';
   `]
 })
 export class EventDetailComponent implements OnInit {
-  event: Event | null = null;
+  event: EventModel | null = null; 
   page: EventPage | null = null;
   currentUser: any = null;
   isPurchasing = false;

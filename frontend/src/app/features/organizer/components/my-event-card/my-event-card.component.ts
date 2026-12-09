@@ -2,12 +2,14 @@ import { Component, Input, Output, EventEmitter, ChangeDetectionStrategy } from 
 import { CommonModule } from '@angular/common';
 import { TuiButton } from '@taiga-ui/core';
 import { TuiBadge } from '@taiga-ui/kit';
-import { EventDto } from '../../../../core/services/event.service';
+// 🔥 ВАЖНО: Импортируем Event (snake_case), а не EventDto (camelCase)
+import { EventModel } from '../../../../core/services/event.service'; 
 import { FormatEventDatePipe } from '../../../../core/utils/format-date.pipe';
 import { FormatPricePipe } from '../../../../core/utils/format-price.pipe';
 
 @Component({
-  selector: 'app-my-event-card', standalone: true,
+  selector: 'app-my-event-card',
+  standalone: true,
   imports: [CommonModule, TuiButton, TuiBadge, FormatEventDatePipe, FormatPricePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -17,11 +19,12 @@ import { FormatPricePipe } from '../../../../core/utils/format-price.pipe';
       <article class="event-card">
         <div class="card-header">
           <span tuiBadge [appearance]="statusAppearance">{{ statusLabel }}</span>
-          <span class="tickets-count">{{ event.ticketsSold || 0 }} / {{ event.ticketsTotal || '∞' }} билетов</span>
+          <!-- 🔥 ИЗМЕНЕНО: отображаем "Осталось / Всего" -->
+          <span class="tickets-count">{{ event.available }} / {{ event.location.capacity || 0 }} мест</span>
         </div>
         <h3 class="event-title">{{ event.title }}</h3>
-        <p class="event-date">{{ event.startsAt | formatEventDate }}</p>
-        <p class="event-price">от {{ event.ticketPrice | formatPrice }}</p>
+        <p class="event-date">{{ event.starts_at | formatEventDate }}</p>
+        <p class="event-price">от {{ event.ticket_price | formatPrice }}</p>
         <div class="card-actions">
           <button tuiButton size="s" appearance="secondary" (click)="edit.emit()">Редактировать</button>
           <button tuiButton size="s" appearance="outline" (click)="viewOrders.emit()">Заказы</button>
@@ -45,12 +48,26 @@ import { FormatPricePipe } from '../../../../core/utils/format-price.pipe';
   `]
 })
 export class MyEventCardComponent {
-  @Input() event?: EventDto | null;
+  // 🔥 ВАЖНО: Тип Event, а не EventDto
+  @Input() event?: EventModel | null;
   @Input() isLoading = false;
   @Output() edit = new EventEmitter<void>();
   @Output() cancel = new EventEmitter<void>();
   @Output() viewOrders = new EventEmitter<void>();
 
-  get statusLabel(): string { return { draft: 'Черновик', published: 'Опубликовано', cancelled: 'Отменено' }[this.event?.status || 'draft'] || 'Черновик'; }
-  get statusAppearance(): string { return { draft: 'primary', published: 'success', cancelled: 'error' }[this.event?.status || 'draft'] || 'primary'; }
+  get statusLabel(): string {
+    switch (this.event?.['status']) {
+      case 'published': return 'Опубликовано';
+      case 'cancelled': return 'Отменено';
+      default: return 'Черновик';
+    }
+  }
+
+  get statusAppearance(): string {
+    switch (this.event?.['status']) {
+      case 'published': return 'success';
+      case 'cancelled': return 'error';
+      default: return 'primary';
+    }
+  }
 }

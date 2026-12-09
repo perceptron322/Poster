@@ -1,9 +1,11 @@
+// src/app/features/organizer/pages/event-form/event-form.page.ts
+
 import { Component, inject, OnInit, ChangeDetectionStrategy, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { TuiButton, TuiAlertService } from '@taiga-ui/core';
-import { EventService, EventDto } from '../../../../core/services/event.service';
+import { TuiButton, TuiNotificationService } from '@taiga-ui/core';
+import { EventService, EventModel } from '../../../../core/services/event.service';
 
 @Component({
   selector: 'app-event-form',
@@ -17,13 +19,20 @@ import { EventService, EventDto } from '../../../../core/services/event.service'
         <h1>{{ isEditMode() ? 'Редактирование' : 'Создание' }} мероприятия</h1>
       </header>
 
+      <!-- 🔥 ДОБАВЛЕНО: Предупреждение, если продажа уже началась -->
+      @if (isLocked()) {
+        <div class="alert-warning">
+          ⚠️ Продажа билетов уже началась. Можно изменить только описание и обложку.
+        </div>
+      }
+
       <form [formGroup]="form" (ngSubmit)="onSubmit()" class="event-form">
         <div class="form-grid">
           <div class="form-column">
             <h2>Основная информация</h2>
             <label class="field">
               <span>Название</span>
-              <input formControlName="title" type="text" />
+              <input formControlName="title" type="text" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
             </label>
             <label class="field">
               <span>Описание</span>
@@ -40,24 +49,24 @@ import { EventService, EventDto } from '../../../../core/services/event.service'
             <div class="row">
               <label class="field">
                 <span>Цена (₽)</span>
-                <input formControlName="ticketPrice" type="number" />
+                <input formControlName="ticketPrice" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
               </label>
               <label class="field">
                 <span>Длительность (мин)</span>
-                <input formControlName="durationMinutes" type="number" />
+                <input formControlName="durationMinutes" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
               </label>
             </div>
             <label class="field">
               <span>Дата и время</span>
-              <input formControlName="startsAt" type="datetime-local" />
+              <input formControlName="startsAt" type="datetime-local" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
             </label>
             <label class="field">
               <span>ID площадки</span>
-              <input formControlName="locationId" />
+              <input formControlName="locationId" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
             </label>
             <label class="field">
               <span>Тип</span>
-              <input formControlName="type" />
+              <input formControlName="type" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
             </label>
           </div>
         </div>
@@ -89,6 +98,24 @@ import { EventService, EventDto } from '../../../../core/services/event.service'
     .form-container { max-width: 900px; margin: 0 auto; padding: 32px 16px; }
     .form-header { margin-bottom: 24px; }
     .back-link { color: var(--text-secondary); text-decoration: none; font-size: 14px; display: block; margin-bottom: 8px; }
+    
+    /* 🔥 ДОБАВЛЕНО: Стили для предупреждения и заблокированных полей */
+    .alert-warning {
+      background: #fff3cd;
+      color: #856404;
+      border: 1px solid #ffeeba;
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-bottom: 24px;
+      font-weight: 500;
+    }
+    .disabled-input {
+      background-color: #f5f5f5;
+      color: #999;
+      cursor: not-allowed;
+      border-color: #e0e0e0;
+    }
+
     .event-form { display: flex; flex-direction: column; gap: 24px; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
     @media (max-width: 768px) { .form-grid { grid-template-columns: 1fr; } }
@@ -107,10 +134,11 @@ export class EventFormPage implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private eventService = inject(EventService);
-  private alerts = inject(TuiAlertService);
+  private alerts = inject(TuiNotificationService);
 
   protected readonly isEditMode = signal(false);
   protected readonly isSubmitting = signal(false);
+  protected readonly isLocked = signal(false); // 🔥 ДОБАВЛЕНО: флаг блокировки полей
   private eventId: string | null = null;
 
   protected form = this.fb.group({
@@ -130,56 +158,119 @@ export class EventFormPage implements OnInit {
     this.eventId = this.route.snapshot.paramMap.get('id');
     if (this.eventId) {
       this.isEditMode.set(true);
-      // TODO: Здесь можно добавить загрузку данных события для редактирования
-      // this.eventService.getEvent(this.eventId).subscribe(data => this.form.patchValue(data));
+      this.loadEventData();
     }
   }
 
+  private loadEventData() {
+    if (!this.eventId) return;
+
+    this.eventService.getEvent(Number(this.eventId)).subscribe({
+      next: (event) => {
+        const startDate = new Date(event.starts_at);
+        const formattedDate = this.formatDateForInput(startDate);
+
+        this.form.patchValue({
+          title: event.title,
+          description: event.description,
+          cover: event.cover || '',
+          ticketPrice: event.ticket_price,
+          durationMinutes: event.duration_minutes,
+          startsAt: formattedDate,
+          locationId: event.location.id.toString(),
+          type: event.type
+        });
+
+        // 🔥 ДОБАВЛЕНО: Проверяем, проданы ли уже билеты
+        // Если доступных мест меньше, чем вместимость площадки, значит продажи идут
+        const isSold = event.location.capacity > event.available;
+        this.isLocked.set(isSold);
+
+        this.eventService.getEventPage(Number(this.eventId)).subscribe({
+          next: (page) => {
+            this.form.patchValue({
+              genre: page.details?.genre || '',
+              ageLimit: page.details?.age_limit || 0
+            });
+          },
+          error: () => {
+            console.log('Страница мероприятия в MongoDB не найдена');
+          }
+        });
+      },
+      error: (err) => {
+        console.error('Ошибка загрузки данных мероприятия:', err);
+        this.alerts.open('Не удалось загрузить данные мероприятия', { appearance: 'error' }).subscribe();
+      }
+    });
+  }
+
+  private formatDateForInput(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  }
+
   async onSubmit() {
-    if (this.form.invalid) return;
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      return;
+    }
+    
     this.isSubmitting.set(true);
     
     try {
+      // getRawValue() включает в себя даже заблокированные (readonly/disabled) поля, 
+      // что позволяет отправить полный объект на бэкенд
       const rawValue = this.form.getRawValue();
       const { genre, ageLimit, ...rawEventData } = rawValue;
 
-      // <-- ИСПРАВЛЕНО: Преобразуем null в undefined, чтобы удовлетворить TypeScript
-      const eventData: Partial<EventDto> = {
-        title: rawEventData.title ?? undefined,
-        description: rawEventData.description ?? undefined,
-        cover: rawEventData.cover || undefined,
-        ticketPrice: rawEventData.ticketPrice?.toString() ?? undefined,
-        durationMinutes: rawEventData.durationMinutes ?? undefined,
-        startsAt: rawEventData.startsAt ?? undefined,
-        locationId: rawEventData.locationId ?? undefined,
-        type: rawEventData.type ?? undefined,
+      const pgPayload = {
+        title: String(rawValue.title),
+        description: String(rawValue.description),
+        cover: String(rawValue.cover),
+        starts_at: rawValue.startsAt ? new Date(rawValue.startsAt).toISOString() : null,
+        duration_minutes: Number(rawValue.durationMinutes),
+        type: String(rawValue.type),
+        ticket_price: String(rawValue.ticketPrice),
+        location_id: Number(rawValue.locationId),
       };
 
-      // 1. Сохраняем в PostgreSQL
       const event = this.isEditMode()
-        ? await this.eventService.updateEvent(this.eventId!, eventData).toPromise()
-        : await this.eventService.createEvent(eventData).toPromise();
+        ? await this.eventService.updateEvent(this.eventId!, pgPayload).toPromise()
+        : await this.eventService.createEvent(pgPayload).toPromise();
 
-      // 2. Публикуем контент в MongoDB
       if (event) {
-        await this.eventService.putEventPage(event.id, {
-          summary: eventData.description || '',
+        const eventId = event.id; 
+        
+        const mongoPayload = {
+          summary: pgPayload.description || '',
           details: { 
-            genre: (genre as string) || '', 
-            ageLimit: Number(ageLimit) || 0 
+            genre: String(genre || ''), 
+            age_limit: Number(ageLimit) || 0
           },
           program: [], 
-          performerIds: [], 
+          performer_ids: [],
           gallery: []
-        }).toPromise();
+        };
+
+        try {
+          await this.eventService.putEventPage(eventId, mongoPayload).toPromise();
+        } catch (mongoError: any) {
+          console.warn('Мероприятие создано, но не удалось сохранить страницу в MongoDB:', mongoError);
+        }
       }
 
-      await this.alerts.open('Мероприятие успешно сохранено!', { appearance: 'success' });
+      await this.alerts.open('Мероприятие успешно сохранено!', { appearance: 'success' }).subscribe();
       this.router.navigate(['/organizer/dashboard']);
       
     } catch (error: any) {
       console.error('Ошибка сохранения:', error);
-      await this.alerts.open(error.error?.message || 'Ошибка сохранения', { appearance: 'error' });
+      const errorMsg = error.error?.message || 'Ошибка сохранения мероприятия';
+      await this.alerts.open(errorMsg, { appearance: 'error' }).subscribe();
     } finally {
       this.isSubmitting.set(false);
     }
