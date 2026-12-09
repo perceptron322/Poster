@@ -1,241 +1,168 @@
+.page-wrapper { padding-top: 32px; padding-bottom: 64px; }
+
 .page-header {
-  margin-bottom: 32px;
-  
-  h1 {
-    font-size: 2rem;
-    font-weight: 700;
-    color: #0f172a;
-    margin: 0 0 8px 0;
-  }
-  
-  .subtitle {
-    font-size: 1.125rem;
-    color: #64748b;
-    margin: 0;
+  margin-bottom: 40px;
+  .page-title { font-size: 2.25rem; font-weight: 800; color: #0f172a; margin: 0 0 8px 0; }
+  .page-subtitle { font-size: 1.125rem; color: #64748b; margin: 0; }
+}
+
+.loading-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 64px 0; color: #64748b; gap: 16px;
+  .spinner {
+    width: 40px; height: 40px; border: 3px solid #e2e8f0;
+    border-top-color: #4f46e5; border-radius: 50%;
+    animation: spin 0.8s linear infinite;
   }
 }
 
-.orders-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.empty-state {
+  text-align: center; padding: 64px 24px; background: white;
+  border-radius: 16px; border: 2px dashed #e2e8f0;
+  .empty-icon { font-size: 4rem; margin-bottom: 16px; opacity: 0.7; }
+  h3 { margin: 0 0 8px 0; color: #0f172a; font-size: 1.5rem; }
+  p { color: #64748b; margin-bottom: 24px; }
+  .btn-primary {
+    display: inline-block; padding: 12px 24px;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    color: white; border-radius: 10px; text-decoration: none; font-weight: 600;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+    &:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(79, 70, 229, 0.4); }
+  }
 }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.orders-list { display: flex; flex-direction: column; gap: 20px; }
 
 .order-card {
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  overflow: hidden;
-  transition: box-shadow 0.2s ease;
-
-  &:hover {
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  }
-
-  &.is-refunded {
-    opacity: 0.7;
-    background: #f8fafc;
-  }
+  background: white; border: 1px solid #e2e8f0; border-radius: 16px;
+  overflow: hidden; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  &:hover { border-color: #cbd5e1; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.08); }
+  &.is-expanded { border-color: #4f46e5; box-shadow: 0 12px 32px -8px rgba(79, 70, 229, 0.15); }
+  &.is-refunded { background: #f8fafc; opacity: 0.85; }
 }
 
 .order-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 24px;
-  cursor: pointer;
-  transition: background 0.2s ease;
-
-  &:hover {
-    background: #f8fafc;
-  }
-
-  .order-summary {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    flex: 1;
-  }
-
-  .order-id {
-    font-size: 0.875rem;
-    color: #64748b;
-    font-weight: 500;
-  }
-
-  .event-title {
-    font-size: 1.125rem;
-    font-weight: 600;
-    color: #0f172a;
-    margin: 0;
-  }
-
-  .order-total {
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: #0f172a;
-    margin-top: 4px;
-  }
-
-  .order-meta {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-  }
-
-  .toggle-icon {
-    font-size: 0.875rem;
-    color: #94a3b8;
-    transition: transform 0.2s ease;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 24px; cursor: pointer; transition: background 0.2s;
+  &:hover { background: #fafafa; }
+  .order-meta-top { display: flex; gap: 12px; margin-bottom: 6px; font-size: 0.875rem; color: #64748b; font-weight: 500; }
+  .event-title { font-size: 1.25rem; font-weight: 700; color: #0f172a; margin: 0; }
+  .order-summary-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .total-price { font-size: 1.5rem; font-weight: 800; color: #0f172a; }
+  .expand-icon {
+    width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+    background: #f1f5f9; border-radius: 50%; color: #4f46e5; font-weight: 700;
   }
 }
 
 .status-badge {
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-
-  &.badge-success { background: #d1fae5; color: #065f46; }
-  &.badge-error { background: #fee2e2; color: #991b1b; }
-  &.badge-warning { background: #fef3c7; color: #92400e; }
-  &.badge-muted { background: #f1f5f9; color: #475569; }
-  &.badge-primary { background: #e0e7ff; color: #3730a3; }
+  padding: 6px 14px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
+  &.status-paid { background: #dcfce7; color: #166534; }
+  &.status-refunded { background: #f1f5f9; color: #475569; }
+  &.status-cancelled { background: #fee2e2; color: #991b1b; }
+  &.status-pending { background: #fef3c7; color: #92400e; }
 }
 
 .order-details {
-  padding: 0 24px 24px;
-  border-top: 1px solid #f1f5f9;
-  animation: slideDown 0.2s ease-out;
+  padding: 0 24px 24px; border-top: 1px solid #f1f5f9;
+  animation: slideDown 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
+@keyframes slideDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
 
-@keyframes slideDown {
-  from { opacity: 0; transform: translateY(-10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.section-title { font-size: 0.875rem; font-weight: 600; color: #64748b; text-transform: uppercase; margin: 24px 0 16px; }
 
-.tickets-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 20px 0;
-}
+/* 🔥 ФИШКА: Дизайн перфорированного билета */
+.ticket-stub {
+  display: flex; align-items: stretch;
+  background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
+  overflow: hidden; margin-bottom: 12px; position: relative;
+  transition: all 0.2s;
 
-.ticket-item {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  /* Круглые вырезы по бокам (эффект отрывного билета) */
+  &::before, &::after {
+    content: ''; position: absolute; width: 24px; height: 24px;
+    background: #f8fafc; /* Цвет фона страницы */
+    border-radius: 50%; top: 50%; transform: translateY(-50%); z-index: 2;
+  }
+  &::before { left: -12px; border-right: 1px solid #e2e8f0; }
+  &::after { right: 110px; border-left: 1px solid #e2e8f0; } /* Отступ под размер QR-блока */
 
-  &:hover:not(.is-returned) {
-    border-color: #3b82f6;
-    background: #eff6ff;
+  &.is-returned { opacity: 0.7; background: #f8fafc; }
+
+  .ticket-main {
+    flex: 1; display: flex; align-items: center; padding: 16px 24px 16px 16px; position: relative;
   }
 
-  &.is-returned {
-    opacity: 0.6;
-    cursor: not-allowed;
-    background: #f1f5f9;
+  .ticket-left-accent {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+    &.accent-valid { background: #10b981; }
+    &.accent-returned { background: #94a3b8; }
   }
 
-  input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
-    accent-color: #3b82f6;
+  .ticket-info { display: flex; flex-direction: column; gap: 4px; }
+  .ticket-label { font-size: 0.75rem; color: #64748b; font-weight: 600; text-transform: uppercase; }
+  .ticket-number { font-size: 1.25rem; font-weight: 800; color: #0f172a; font-family: monospace; letter-spacing: 0.05em; }
+  .ticket-status-text { font-size: 0.85rem; font-weight: 600; color: #10b981; }
+  .is-returned & .ticket-status-text { color: #64748b; }
+
+  /* 🔥 ФИШКА: Пунктирный разделитель и QR-код */
+  .ticket-divider {
+    width: 130px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border-left: 2px dashed #cbd5e1; position: relative;
   }
 
-  .ticket-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
+  .qr-placeholder {
+    width: 64px; height: 64px; background: white; border: 2px solid #0f172a; border-radius: 4px;
+    padding: 4px; display: flex; align-items: center; justify-content: center;
   }
 
-  .ticket-id {
-    font-weight: 600;
-    color: #0f172a;
+  /* Генерация узора, похожего на QR-код, чистым CSS */
+  .qr-pattern {
+    width: 100%; height: 100%;
+    background-image: 
+      linear-gradient(45deg, #0f172a 25%, transparent 25%), 
+      linear-gradient(-45deg, #0f172a 25%, transparent 25%), 
+      linear-gradient(45deg, transparent 75%, #0f172a 75%), 
+      linear-gradient(-45deg, transparent 75%, #0f172a 75%);
+    background-size: 8px 8px;
+    background-position: 0 0, 0 4px, 4px -4px, -4px 0px;
+    opacity: 0.8;
   }
 
-  .ticket-price {
-    font-size: 0.875rem;
-    color: #475569;
+  .ticket-actions {
+    width: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 16px; gap: 12px; text-align: center;
   }
 
-  .ticket-status {
-    font-size: 0.75rem;
-    color: #64748b;
-    font-weight: 500;
-  }
-}
+  .ticket-price { font-size: 1.125rem; font-weight: 800; color: #0f172a; }
 
-.refund-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 20px;
-  border-top: 1px solid #e2e8f0;
-  margin-top: 20px;
-}
-
-.refund-hint {
-  margin: 0;
-  color: #475569;
-  font-size: 0.95rem;
-  
-  strong {
-    color: #0f172a;
+  .checkbox-wrapper {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font-size: 0.75rem; color: #64748b; font-weight: 500; cursor: pointer;
+    input { width: 18px; height: 18px; cursor: pointer; accent-color: #ef4444; }
   }
 }
 
-.refunded-msg {
-  color: #64748b;
-  font-style: italic;
-  text-align: center;
-  padding: 16px 0;
+/* Панель управления */
+.order-controls {
+  display: flex; flex-direction: column; gap: 16px; margin-top: 24px;
 }
 
-.loading-state, .empty-state {
-  text-align: center;
-  padding: 64px 24px;
-  background: white;
-  border-radius: 16px;
-  border: 1px solid #e2e8f0;
+.refund-panel {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 20px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px;
+  .refund-info { display: flex; flex-direction: column; gap: 4px; color: #991b1b; font-size: 0.95rem; strong { color: #7f1d1d; font-size: 1.1rem; } }
+  .btn-refund { font-weight: 600; }
 }
 
-.empty-state {
-  .empty-icon {
-    font-size: 3.5rem;
-    margin-bottom: 16px;
-    opacity: 0.6;
-  }
-  
-  h3 {
-    margin: 0 0 8px 0;
-    color: #0f172a;
-  }
-  
-  p {
-    color: #64748b;
-    margin-bottom: 24px;
-  }
-  
-  .btn {
-    display: inline-block;
-    padding: 10px 20px;
-    background: #4f46e5;
-    color: white;
-    border-radius: 8px;
-    text-decoration: none;
-    font-weight: 600;
-    
-    &:hover { background: #4338ca; }
-  }
+.info-panel {
+  padding: 16px 20px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;
+  color: #64748b; font-size: 0.95rem;
+  &.warning { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+}
+
+.btn-download {
+  align-self: flex-start; color: #4f46e5; font-weight: 600;
+  &:hover { background: #eff6ff; }
 }

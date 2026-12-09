@@ -5,7 +5,9 @@ import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TuiButton, TuiNotificationService } from '@taiga-ui/core';
-import { EventService, EventModel } from '../../../../core/services/event.service';
+// 🔥 ДОБАВЛЕНО: импорт типа Location
+import { EventService, EventModel, Location } from '../../../../core/services/event.service';
+import { EVENT_TYPES } from '../../../../core/utils/event-types'; 
 
 @Component({
   selector: 'app-event-form',
@@ -37,11 +39,11 @@ import { EventService, EventModel } from '../../../../core/services/event.servic
           </div>
           <div class="field">
             <span>Описание</span>
-            <textarea formControlName="description" placeholder="Расскажите о том, что ждет гостей..."></textarea>
+            <textarea formControlName="description" placeholder="Расскажите о том, что ждет гостей..." [readonly]="isLocked()" [class.disabled-input]="isLocked()"></textarea>
           </div>
           <div class="field">
             <span>URL обложки</span>
-            <input formControlName="cover" type="url" placeholder="https://example.com/image.jpg" />
+            <input formControlName="cover" type="url" placeholder="https://example.com/image.jpg" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
           </div>
         </div>
 
@@ -63,18 +65,33 @@ import { EventService, EventModel } from '../../../../core/services/event.servic
               <span>Дата и время начала</span>
               <input formControlName="startsAt" type="datetime-local" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
             </div>
+            
+            <!-- 🔥 ИЗМЕНЕНО: Выпадающий список вместо текстового поля ID -->
             <div class="field">
-              <span>ID площадки</span>
-              <input formControlName="locationId" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+              <span>Площадка проведения</span>
+              <select formControlName="locationId" [class.disabled-input]="isLocked()">
+                <option [ngValue]="null" disabled>Выберите площадку из списка</option>
+                @for (loc of locations(); track loc.id) {
+                    <option [ngValue]="loc.id">{{ loc.name }} — {{ loc.address }} (вместимость: {{ loc.capacity }} чел.)</option>
+                }
+              </select>
+              @if (locations().length === 0 && !isLocked()) {
+                <small class="field-hint">⚠️ Загрузка списка площадок...</small>
+              }
             </div>
           </div>
+          
           <div class="field">
             <span>Тип мероприятия</span>
-            <input formControlName="type" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+            <select formControlName="type" [class.disabled-input]="isLocked()">
+                @for (type of eventTypes; track type.value) {
+                    <option [value]="type.value">{{ type.label }}</option>
+                }
+            </select>
           </div>
         </div>
 
-        <!-- Контент страницы (MongoDB) -->
+        <!-- 🔥 ВОССТАНОВЛЕНО: Контент страницы (MongoDB), который был потерян -->
         <div class="form-card">
           <h2>🎨 Контент страницы (MongoDB)</h2>
           <div class="form-row">
@@ -98,39 +115,220 @@ import { EventService, EventModel } from '../../../../core/services/event.servic
       </form>
     </div>
   `,
-  styles: [`
-    .form-container { max-width: 900px; margin: 0 auto; padding: 32px 16px; }
-    .form-header { margin-bottom: 24px; }
-    .back-link { color: var(--text-secondary); text-decoration: none; font-size: 14px; display: block; margin-bottom: 8px; }
-    
-    /* 🔥 ДОБАВЛЕНО: Стили для предупреждения и заблокированных полей */
-    .alert-warning {
-      background: #fff3cd;
-      color: #856404;
-      border: 1px solid #ffeeba;
-      padding: 12px 16px;
-      border-radius: 8px;
-      margin-bottom: 24px;
-      font-weight: 500;
-    }
-    .disabled-input {
-      background-color: #f5f5f5;
-      color: #999;
-      cursor: not-allowed;
-      border-color: #e0e0e0;
+    styles: [`
+    .form-container { 
+      max-width: 900px; 
+      margin: 0 auto; 
+      padding: 40px 24px; 
     }
 
-    .event-form { display: flex; flex-direction: column; gap: 24px; }
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
-    @media (max-width: 768px) { .form-grid { grid-template-columns: 1fr; } }
-    .form-column { display: flex; flex-direction: column; gap: 16px; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .section { background: var(--bg-surface); padding: 24px; border-radius: 12px; display: flex; flex-direction: column; gap: 16px; }
-    .form-actions { display: flex; justify-content: flex-end; gap: 12px; padding-top: 16px; border-top: 1px solid var(--bg-elevated); }
-    h2 { margin: 0 0 8px 0; font-size: 1.125rem; }
-    .field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
-    .field input, .field textarea { padding: 10px 12px; border: 1px solid #d0d0d0; border-radius: 8px; font: inherit; }
-    .field textarea { min-height: 100px; resize: vertical; }
+    /* --- Шапка с ярким акцентом --- */
+    .form-header { 
+      text-align: center;
+      margin-bottom: 40px; 
+      
+      .back-link { 
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #64748b; 
+        text-decoration: none; 
+        font-size: 0.9rem; 
+        font-weight: 600;
+        margin-bottom: 16px;
+        padding: 6px 12px;
+        border-radius: 8px;
+        transition: all 0.2s;
+        
+        &:hover { 
+          color: #4f46e5; 
+          background: #eff6ff;
+        } 
+      }
+
+      h1 { 
+        font-size: 2.25rem; 
+        font-weight: 800;
+        /* Яркий градиентный текст, совпадающий с брендом */
+        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin: 0;
+        letter-spacing: -0.02em;
+      }
+    }
+
+    /* --- Блок предупреждения --- */
+    .alert-warning {
+      background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      border: 1px solid #fcd34d;
+      color: #92400e;
+      padding: 16px 20px;
+      border-radius: 12px;
+      margin-bottom: 32px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      font-weight: 500;
+      box-shadow: 0 4px 6px -1px rgba(245, 158, 11, 0.1);
+      
+      span:first-child { font-size: 1.25rem; }
+    }
+
+    /* --- Карточки секций --- */
+    .form-card { 
+      background: #ffffff; 
+      padding: 32px; 
+      border-radius: 16px; 
+      border: 1px solid #e2e8f0; 
+      display: flex; 
+      flex-direction: column; 
+      gap: 24px; 
+      margin-bottom: 24px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+
+      /* Яркая цветная полоска сверху для визуального разделения */
+      &::before {
+        content: '';
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        height: 4px;
+        background: linear-gradient(90deg, #4f46e5, #8b5cf6);
+        opacity: 0.8;
+      }
+
+      &:hover {
+        box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.08);
+        transform: translateY(-2px);
+      }
+    }
+
+    /* --- Заголовки секций --- */
+    h2 { 
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.25rem; 
+      font-weight: 700; 
+      color: #0f172a; 
+      margin: 0 0 8px 0; 
+      padding-bottom: 12px; 
+      border-bottom: 2px solid #f1f5f9; 
+    }
+
+    /* --- Сетка формы --- */
+    .form-row { 
+      display: grid; 
+      grid-template-columns: 1fr 1fr; 
+      gap: 24px; 
+      
+      @media (max-width: 768px) { 
+        grid-template-columns: 1fr; 
+      } 
+    }
+
+    /* --- Поля ввода --- */
+    .field { 
+      display: flex; 
+      flex-direction: column; 
+      gap: 8px; 
+      
+      span { 
+        font-size: 0.875rem; 
+        font-weight: 600; 
+        color: #334155; 
+      }
+
+      input, textarea, select { 
+        width: 100%;
+        padding: 12px 16px; 
+        border: 1px solid #cbd5e1; 
+        border-radius: 10px; 
+        font: inherit; 
+        font-size: 0.95rem;
+        background: #ffffff; 
+        color: #0f172a; 
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); 
+
+        &:hover { 
+          border-color: #94a3b8; 
+        }
+        
+        &:focus { 
+          outline: none; 
+          border-color: #4f46e5; 
+          /* Яркое, но мягкое свечение при фокусе */
+          box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.1); 
+        }
+
+        &.disabled-input, &[readonly], &[disabled] { 
+          background-color: #f8fafc; 
+          color: #94a3b8; 
+          border-color: #e2e8f0; 
+          cursor: not-allowed; 
+          
+          &:focus {
+            box-shadow: none;
+            border-color: #e2e8f0;
+          }
+        }
+      }
+      
+      textarea { 
+        min-height: 120px; 
+        resize: vertical; 
+        line-height: 1.5;
+      }
+
+      select {
+        cursor: pointer;
+        appearance: none;
+        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+        background-position: right 12px center;
+        background-repeat: no-repeat;
+        background-size: 20px;
+        padding-right: 40px;
+      }
+    }
+
+    .field-hint {
+      display: block;
+      margin-top: 4px;
+      font-size: 0.8rem;
+      color: #f59e0b;
+      font-weight: 500;
+    }
+
+    /* --- Липкая панель действий внизу --- */
+    .form-actions { 
+      position: sticky;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(8px);
+      padding: 20px 0;
+      margin-top: 16px;
+      border-top: 1px solid #e2e8f0;
+      display: flex; 
+      justify-content: flex-end; 
+      gap: 16px; 
+      z-index: 20;
+      
+      /* Переопределяем стили кнопок Taiga UI для идеального совпадения */
+      button[tuiButton][appearance="primary"] {
+        background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+        border: none;
+        box-shadow: 0 4px 6px -1px rgba(79, 70, 229, 0.3);
+        
+        &:hover:not([disabled]) {
+          background: linear-gradient(135deg, #4338ca 0%, #3730a3 100%);
+          box-shadow: 0 6px 8px -1px rgba(79, 70, 229, 0.4);
+          transform: translateY(-1px);
+        }
+      }
+    }
   `]
 })
 export class EventFormPage implements OnInit {
@@ -140,9 +338,13 @@ export class EventFormPage implements OnInit {
   private eventService = inject(EventService);
   private alerts = inject(TuiNotificationService);
 
+  protected readonly eventTypes = EVENT_TYPES;
+  protected readonly locations = signal<Location[]>([]);
+
   protected readonly isEditMode = signal(false);
   protected readonly isSubmitting = signal(false);
-  protected readonly isLocked = signal(false); // 🔥 ДОБАВЛЕНО: флаг блокировки полей
+  protected readonly isLocked = signal(false);
+
   private eventId: string | null = null;
 
   protected form = this.fb.group({
@@ -152,7 +354,8 @@ export class EventFormPage implements OnInit {
     ticketPrice: ['0', [Validators.required, Validators.min(0)]],
     durationMinutes: [90, [Validators.required, Validators.min(1)]],
     startsAt: ['', Validators.required], 
-    locationId: ['', Validators.required], 
+    // 🔥 Исправлено: ожидаем число или null
+    locationId: [null as number | null, Validators.required],
     type: ['concert', Validators.required],
     genre: [''], 
     ageLimit: [0]
@@ -160,54 +363,71 @@ export class EventFormPage implements OnInit {
 
   ngOnInit() {
     this.eventId = this.route.snapshot.paramMap.get('id');
+    this.loadLocations();
+    
     if (this.eventId) {
       this.isEditMode.set(true);
       this.loadEventData();
     }
   }
 
-  private loadEventData() {
+  private loadLocations() {
+    this.eventService.getLocations().subscribe({
+      next: (locs) => this.locations.set(locs),
+      error: () => {
+        this.alerts.open('Не удалось загрузить список площадок', { appearance: 'error' }).subscribe();
+      }
+    });
+  }
+
+    private loadEventData() {
     if (!this.eventId) return;
 
     this.eventService.getEvent(Number(this.eventId)).subscribe({
-      next: (event) => {
+        next: (event) => {
         const startDate = new Date(event.starts_at);
         const formattedDate = this.formatDateForInput(startDate);
 
         this.form.patchValue({
-          title: event.title,
-          description: event.description,
-          cover: event.cover || '',
-          ticketPrice: event.ticket_price,
-          durationMinutes: event.duration_minutes,
-          startsAt: formattedDate,
-          locationId: event.location.id.toString(),
-          type: event.type
+            title: event.title,
+            description: event.description,
+            cover: event.cover || '',
+            ticketPrice: event.ticket_price,
+            durationMinutes: event.duration_minutes,
+            startsAt: formattedDate,
+            locationId: event.location.id,   // число, чтобы select выбрал опцию
+            type: event.type
         });
 
-        // 🔥 ДОБАВЛЕНО: Проверяем, проданы ли уже билеты
-        // Если доступных мест меньше, чем вместимость площадки, значит продажи идут
         const isSold = (event.location.capacity ?? 0) > event.available;
         this.isLocked.set(isSold);
 
+        // Отключаем/включаем поля через FormControl (правильно для Reactive Forms)
+        const lockable = ['title', 'ticketPrice', 'durationMinutes', 'startsAt', 'locationId', 'type'];
+        if (isSold) {
+            lockable.forEach(name => this.form.get(name)?.disable({ emitEvent: false }));
+        } else {
+            lockable.forEach(name => this.form.get(name)?.enable({ emitEvent: false }));
+        }
+
         this.eventService.getEventPage(Number(this.eventId)).subscribe({
-          next: (page) => {
+            next: (page) => {
             this.form.patchValue({
-              genre: page.details?.genre || '',
-              ageLimit: page.details?.age_limit || 0
+                genre: page.details?.genre || '',
+                ageLimit: page.details?.age_limit || 0
             });
-          },
-          error: () => {
+            },
+            error: () => {
             console.log('Страница мероприятия в MongoDB не найдена');
-          }
+            }
         });
-      },
-      error: (err) => {
+        },
+        error: (err) => {
         console.error('Ошибка загрузки данных мероприятия:', err);
         this.alerts.open('Не удалось загрузить данные мероприятия', { appearance: 'error' }).subscribe();
-      }
+        }
     });
-  }
+    }
 
   private formatDateForInput(date: Date): string {
     const year = date.getFullYear();
@@ -227,8 +447,7 @@ export class EventFormPage implements OnInit {
     this.isSubmitting.set(true);
     
     try {
-      // getRawValue() включает в себя даже заблокированные (readonly/disabled) поля, 
-      // что позволяет отправить полный объект на бэкенд
+      // getRawValue() включает в себя даже заблокированные (disabled) поля
       const rawValue = this.form.getRawValue();
       const { genre, ageLimit, ...rawEventData } = rawValue;
 
@@ -240,6 +459,7 @@ export class EventFormPage implements OnInit {
         duration_minutes: Number(rawValue.durationMinutes),
         type: String(rawValue.type),
         ticket_price: String(rawValue.ticketPrice),
+        // Гарантируем, что location_id будет числом
         location_id: Number(rawValue.locationId),
       };
 

@@ -130,4 +130,8 @@ export class EventService {
   putEventPage(id: number, page: Partial<EventPage>): Observable<void> {
     return this.http.put<void>(`${this.baseUrl}/${id}/page`, page);
   }
+  getLocations(): Observable<Location[]> {
+    // Бэкенд уже имеет этот эндпоинт: GET /api/v1/locations
+    return this.http.get<Location[]>(`${environment.apiUrl}/locations`);
+  }
 }

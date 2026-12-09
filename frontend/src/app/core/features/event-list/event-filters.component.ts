@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { EventFilters } from '../../services/event.service';
+import { EVENT_TYPES } from '../../utils/event-types'; 
 
 @Component({
   selector: 'app-event-filters',
@@ -28,18 +29,15 @@ import { EventFilters } from '../../services/event.service';
         </div>
 
         <!-- Тип -->
-        <div class="filter-group">
-          <label>Тип мероприятия</label>
-          <select [(ngModel)]="filters.type" (ngModelChange)="onFilterChange()" class="filter-select">
-            <option value="">Все типы</option>
-            <option value="concert">Концерт</option>
-            <option value="theater">Спектакль</option>
-            <option value="exhibition">Выставка</option>
-            <option value="festival">Фестиваль</option>
-            <option value="sport">Спорт</option>
-          </select>
+         <div class="filter-group">
+            <label>Тип мероприятия</label>
+            <select [(ngModel)]="filters.type" (ngModelChange)="onFilterChange()" class="filter-select">
+                <option value="">Все типы</option>
+                @for (type of eventTypes; track type.value) {
+                <option [value]="type.value">{{ type.label }}</option>
+                }
+            </select>
         </div>
-
         <!-- Дата -->
         <div class="filter-group">
           <label>Период</label>
@@ -224,6 +222,8 @@ import { EventFilters } from '../../services/event.service';
 export class EventFiltersComponent implements OnInit {
   @Input() locations: { id: number; name: string }[] = [];
   @Output() filtersChange = new EventEmitter<EventFilters>();
+
+  protected readonly eventTypes = EVENT_TYPES; 
 
   filters: EventFilters = {};
   selectedPeriod = '';
