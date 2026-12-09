@@ -1,8 +1,30 @@
-import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { Injectable } from '@angular/core';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { environment } from '../../../environments/environment';
 
-// EventModel — формат ответа бэкенда для чтения (snake_case + location)
+export interface EventFilters {
+  search?: string;
+  type?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  priceMin?: number;
+  priceMax?: number;
+  locationId?: number;
+  genre?: string;
+  sortBy?: 'date' | 'price' | 'popularity';
+  sortOrder?: 'asc' | 'desc';
+  limit?: number;
+  offset?: number;
+}
+
+export interface Location {
+  id: number;
+  name: string;
+  address: string;
+  capacity?: number;
+}
+
 export interface EventModel {
   id: number;
   title: string;
@@ -12,61 +34,99 @@ export interface EventModel {
   duration_minutes: number;
   type: string;
   ticket_price: string;
-  location: { id: number; name: string; address: string; capacity: number };
   available: number;
+  location: Location;
   status?: string;
-  organizer_id?: number;
-  organizer_name?: string;
 }
 
 export interface EventPage {
-  summary: string;
-  details: {
+  summary?: string;
+  details?: {
     genre?: string;
     age_limit?: number;
   };
-  program: any[];
-  performer_ids: string[];
-  gallery: string[];
-  rating?: { avg: number; count: number };
+  rating?: {
+    avg: number;
+    count: number;
+  };
+  gallery?: string[];
 }
-
-export type EventDto = Record<string, any>;
 
 @Injectable({ providedIn: 'root' })
 export class EventService {
-  private http = inject(HttpClient);
-  private baseUrl = '/api/v1/events';
+  private readonly baseUrl = `${environment.apiUrl}/events`;
 
-  listEvents(params?: { limit?: number; offset?: number }): Observable<EventModel[]> {
-    return this.http.get<EventModel[]>(this.baseUrl, { params, withCredentials: true });
+  constructor(private http: HttpClient) {}
+
+  listEvents(filters: EventFilters = {}): Observable<EventModel[]> {
+    let params = new HttpParams();
+
+    if (filters.search) {
+      params = params.set('search', filters.search);
+    }
+    if (filters.type) {
+      params = params.set('type', filters.type);
+    }
+    if (filters.dateFrom) {
+      params = params.set('date_from', filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      params = params.set('date_to', filters.dateTo);
+    }
+    if (filters.priceMin !== undefined) {
+      params = params.set('price_min', filters.priceMin.toString());
+    }
+    if (filters.priceMax !== undefined) {
+      params = params.set('price_max', filters.priceMax.toString());
+    }
+    if (filters.locationId) {
+      params = params.set('location_id', filters.locationId.toString());
+    }
+    if (filters.genre) {
+      params = params.set('genre', filters.genre);
+    }
+    if (filters.sortBy) {
+      params = params.set('sort_by', filters.sortBy);
+    }
+    if (filters.sortOrder) {
+      params = params.set('sort_order', filters.sortOrder);
+    }
+    if (filters.limit) {
+      params = params.set('limit', filters.limit.toString());
+    }
+    if (filters.offset) {
+      params = params.set('offset', filters.offset.toString());
+    }
+
+    return this.http.get<EventModel[]>(this.baseUrl, { params });
   }
 
   getEvent(id: number): Observable<EventModel> {
-    return this.http.get<EventModel>(`${this.baseUrl}/${id}`, { withCredentials: true });
+    return this.http.get<EventModel>(`${this.baseUrl}/${id}`);
   }
 
   getEventPage(id: number): Observable<EventPage> {
-    return this.http.get<EventPage>(`${this.baseUrl}/${id}/page`, { withCredentials: true });
+    return this.http.get<EventPage>(`${this.baseUrl}/${id}/page`);
   }
 
+  // Для организатора
   getMyEvents(): Observable<EventModel[]> {
-    return this.http.get<EventModel[]>('/api/v1/me/events', { withCredentials: true });
+    return this.http.get<EventModel[]>(`${this.baseUrl}/my`);
   }
 
-  createEvent(data: any): Observable<any> {
-    return this.http.post<any>(this.baseUrl, data, { withCredentials: true });
+  createEvent(event: Partial<EventModel>): Observable<EventModel> {
+    return this.http.post<EventModel>(this.baseUrl, event);
   }
 
-  updateEvent(id: string, data: any): Observable<any> {
-    return this.http.patch<any>(`${this.baseUrl}/${id}`, data, { withCredentials: true });
+  updateEvent(id: string | number, event: Partial<EventModel>): Observable<EventModel> {
+    return this.http.put<EventModel>(`${this.baseUrl}/${id}`, event);
   }
 
-  putEventPage(id: string | number, page: EventPage): Observable<void> {
-    return this.http.put<void>(`${this.baseUrl}/${id}/page`, page, { withCredentials: true });
+  cancelEvent(id: number): Observable<void> {
+    return this.http.post<void>(`${this.baseUrl}/${id}/cancel`, {});
   }
 
-  cancelEvent(id: string | number): Observable<void> {
-    return this.http.post<void>(`${this.baseUrl}/${id}/cancel`, {}, { withCredentials: true });
+  putEventPage(id: number, page: Partial<EventPage>): Observable<void> {
+    return this.http.put<void>(`${this.baseUrl}/${id}/page`, page);
   }
 }

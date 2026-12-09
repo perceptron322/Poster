@@ -1,8 +1,8 @@
-import { TuiRoot } from '@taiga-ui/core';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { RouterOutlet, RouterLink } from '@angular/router';
-import { AuthService } from './core/services/auth.service';
+import { TuiRoot } from '@taiga-ui/core';
 import { CommonModule } from '@angular/common';
+import { AuthService } from './core/services/auth.service';
 
 @Component({
   selector: 'app-root',
@@ -10,29 +10,58 @@ import { CommonModule } from '@angular/common';
   imports: [RouterOutlet, RouterLink, TuiRoot, CommonModule],
   template: `
     <tui-root>
-      <nav style="background: #1976d2; color: white; padding: 16px; display: flex; justify-content: space-between; align-items: center; font-family: sans-serif;">
-        <a routerLink="/" style="color: white; text-decoration: none; font-weight: bold; font-size: 1.2em;">Poster Афиша</a>
-        <div style="display: flex; gap: 16px; align-items: center;">
-          @if (currentUser$ | async; as user) {
-            @if (user.role === 'organizer') {
-              <a routerLink="/organizer/dashboard" style="color: #fff; text-decoration: none; font-weight: 500; background: rgba(255,255,255,0.2); padding: 6px 12px; border-radius: 6px;">Кабинет организатора</a>
-            }
-            <a routerLink="/profile" style="color: white; text-decoration: none;">Профиль</a>
-            <span style="color: #e3f2fd;">{{ user.name }}</span>
-          } @else {
-            <a routerLink="/login" style="color: white; text-decoration: none;">Вход</a>
-            <a routerLink="/register" style="color: white; text-decoration: none; font-weight: bold;">Регистрация</a>
-          }
-        </div>
-      </nav>
-      <router-outlet></router-outlet>
-      <router-outlet></router-outlet>
+      <div class="app-layout">
+        <header class="header">
+          <div class="container header-inner">
+            <a routerLink="/" class="logo">
+              <span class="logo-icon">🎭</span>
+              <span class="logo-text">Poster</span>
+            </a>
+            
+            <nav class="nav">
+              @if (currentUser$ | async; as user) {
+                
+                <!-- Кнопка только для организаторов -->
+                @if (user.role === 'organizer') {
+                  <a routerLink="/organizer/dashboard" class="nav-link organizer-link">
+                    <span>🛠️ Кабинет организатора</span>
+                  </a>
+                }
+
+                <!-- Профиль пользователя -->
+                <a routerLink="/profile" class="nav-link">
+                  <span class="user-avatar">{{ user.name | slice:0:1 | uppercase }}</span>
+                  <span>{{ user.name }}</span>
+                </a>
+              } @else {
+                <a routerLink="/login" class="nav-link">Вход</a>
+                <a routerLink="/register" class="btn">Регистрация</a>
+              }
+            </nav>
+          </div>
+        </header>
+
+        <main class="main">
+          <router-outlet></router-outlet>
+        </main>
+
+        <footer class="footer">
+          <div class="container footer-inner">
+            <p>&copy; {{ currentYear }} Poster. Все права защищены.</p>
+            <div class="footer-links">
+              <a routerLink="/">О нас</a>
+              <a routerLink="/">Поддержка</a>
+              <a routerLink="/">Правила</a>
+            </div>
+          </div>
+        </footer>
+      </div>
     </tui-root>
   `,
-  styles: []
+  styleUrls: ['./app.scss']
 })
 export class App {
-  protected readonly title = signal('frontend');
-  private readonly authService = inject(AuthService);
+  protected readonly authService = inject(AuthService);
   protected readonly currentUser$ = this.authService.currentUser$;
+  protected readonly currentYear = new Date().getFullYear();
 }

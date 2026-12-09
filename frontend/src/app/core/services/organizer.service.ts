@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { ApiService } from './api.service';
-import { EventDto } from './event.service';   // ← EventDto, не Event
+import { EventModel } from './event.service';
 
 export interface NewEvent {
   title: string; description: string; cover: string; starts_at: string;
@@ -16,17 +16,17 @@ export interface EventPatch {
 export class OrganizerService {
   constructor(private api: ApiService) {}
 
-  createEvent(event: NewEvent): Observable<EventDto> {
-    return this.api.post<EventDto>('/events', event);
+  createEvent(event: NewEvent): Observable<EventModel> {
+    return this.api.post<EventModel>('/events', event);
   }
-  updateEvent(id: number, event: EventPatch): Observable<EventDto> {
-    return this.api.patch<EventDto>(`/events/${id}`, event);
+  updateEvent(id: number, event: EventPatch): Observable<EventModel> {
+    return this.api.patch<EventModel>(`/events/${id}`, event);
   }
-  cancelEvent(id: number): Observable<EventDto> {
-    return this.api.post<EventDto>(`/events/${id}/cancel`, {});
+  cancelEvent(id: number): Observable<EventModel> {
+    return this.api.post<EventModel>(`/events/${id}/cancel`, {});
   }
-  getMyEvents(params?: any): Observable<EventDto[]> {
-    return this.api.get<EventDto[]>('/me/events', params);
+  getMyEvents(params?: any): Observable<EventModel[]> {
+    return this.api.get<EventModel[]>('/me/events', params);
   }
   updateEventPage(id: number, pageData: any): Observable<any> {
     return this.api.put<any>(`/events/${id}/page`, pageData);

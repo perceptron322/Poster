@@ -19,76 +19,80 @@ import { EventService, EventModel } from '../../../../core/services/event.servic
         <h1>{{ isEditMode() ? 'Редактирование' : 'Создание' }} мероприятия</h1>
       </header>
 
-      <!-- 🔥 ДОБАВЛЕНО: Предупреждение, если продажа уже началась -->
       @if (isLocked()) {
         <div class="alert-warning">
-          ⚠️ Продажа билетов уже началась. Можно изменить только описание и обложку.
+          <span>⚠️</span>
+          <span>Продажа билетов уже началась. Основные параметры (дата, цена, площадка) заблокированы для изменения.</span>
         </div>
       }
 
       <form [formGroup]="form" (ngSubmit)="onSubmit()" class="event-form">
-        <div class="form-grid">
-          <div class="form-column">
-            <h2>Основная информация</h2>
-            <label class="field">
-              <span>Название</span>
-              <input formControlName="title" type="text" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-            </label>
-            <label class="field">
-              <span>Описание</span>
-              <textarea formControlName="description"></textarea>
-            </label>
-            <label class="field">
-              <span>URL обложки</span>
-              <input formControlName="cover" type="url" />
-            </label>
+        
+        <!-- Основная информация -->
+        <div class="form-card">
+          <h2>📝 Основная информация</h2>
+          <div class="field">
+            <span>Название мероприятия</span>
+            <input formControlName="title" type="text" placeholder="Например: Вечер джаза" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
           </div>
-
-          <div class="form-column">
-            <h2>Детали</h2>
-            <div class="row">
-              <label class="field">
-                <span>Цена (₽)</span>
-                <input formControlName="ticketPrice" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-              </label>
-              <label class="field">
-                <span>Длительность (мин)</span>
-                <input formControlName="durationMinutes" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-              </label>
-            </div>
-            <label class="field">
-              <span>Дата и время</span>
-              <input formControlName="startsAt" type="datetime-local" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-            </label>
-            <label class="field">
-              <span>ID площадки</span>
-              <input formControlName="locationId" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-            </label>
-            <label class="field">
-              <span>Тип</span>
-              <input formControlName="type" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
-            </label>
+          <div class="field">
+            <span>Описание</span>
+            <textarea formControlName="description" placeholder="Расскажите о том, что ждет гостей..."></textarea>
+          </div>
+          <div class="field">
+            <span>URL обложки</span>
+            <input formControlName="cover" type="url" placeholder="https://example.com/image.jpg" />
           </div>
         </div>
 
-        <section class="section">
-          <h2>Контент страницы (MongoDB)</h2>
-          <div class="row">
-            <label class="field">
-              <span>Жанр</span>
-              <input formControlName="genre" />
-            </label>
-            <label class="field">
-              <span>Возраст</span>
-              <input formControlName="ageLimit" type="number" />
-            </label>
+        <!-- Детали проведения -->
+        <div class="form-card">
+          <h2>⚙️ Детали проведения</h2>
+          <div class="form-row">
+            <div class="field">
+              <span>Цена билета (₽)</span>
+              <input formControlName="ticketPrice" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+            </div>
+            <div class="field">
+              <span>Длительность (минут)</span>
+              <input formControlName="durationMinutes" type="number" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+            </div>
           </div>
-        </section>
+          <div class="form-row">
+            <div class="field">
+              <span>Дата и время начала</span>
+              <input formControlName="startsAt" type="datetime-local" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+            </div>
+            <div class="field">
+              <span>ID площадки</span>
+              <input formControlName="locationId" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+            </div>
+          </div>
+          <div class="field">
+            <span>Тип мероприятия</span>
+            <input formControlName="type" [readonly]="isLocked()" [class.disabled-input]="isLocked()" />
+          </div>
+        </div>
+
+        <!-- Контент страницы (MongoDB) -->
+        <div class="form-card">
+          <h2>🎨 Контент страницы (MongoDB)</h2>
+          <div class="form-row">
+            <div class="field">
+              <span>Жанр</span>
+              <input formControlName="genre" placeholder="Например: jazz, rock" />
+            </div>
+            <div class="field">
+              <span>Возрастное ограничение</span>
+              <input formControlName="ageLimit" type="number" placeholder="0" />
+            </div>
+          </div>
+        </div>
 
         <div class="form-actions">
-          <a routerLink="/organizer/dashboard" tuiButton appearance="secondary" size="m">Отмена</a>
+          <a routerLink="/organizer/dashboard" tuiButton appearance="flat" size="m">Отмена</a>
           <button tuiButton type="submit" appearance="primary" size="m" [disabled]="form.invalid || isSubmitting()">
-            {{ isSubmitting() ? 'Сохранение...' : 'Сохранить' }}
+            {{ isSubmitting() ? 'Сохранение...' : '💾 Сохранить мероприятие' }}
           </button>
         </div>
       </form>
@@ -183,7 +187,7 @@ export class EventFormPage implements OnInit {
 
         // 🔥 ДОБАВЛЕНО: Проверяем, проданы ли уже билеты
         // Если доступных мест меньше, чем вместимость площадки, значит продажи идут
-        const isSold = event.location.capacity > event.available;
+        const isSold = (event.location.capacity ?? 0) > event.available;
         this.isLocked.set(isSold);
 
         this.eventService.getEventPage(Number(this.eventId)).subscribe({
@@ -232,7 +236,7 @@ export class EventFormPage implements OnInit {
         title: String(rawValue.title),
         description: String(rawValue.description),
         cover: String(rawValue.cover),
-        starts_at: rawValue.startsAt ? new Date(rawValue.startsAt).toISOString() : null,
+        starts_at: rawValue.startsAt ? new Date(rawValue.startsAt).toISOString() : undefined,
         duration_minutes: Number(rawValue.durationMinutes),
         type: String(rawValue.type),
         ticket_price: String(rawValue.ticketPrice),

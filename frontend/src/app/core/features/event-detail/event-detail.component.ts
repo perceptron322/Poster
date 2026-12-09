@@ -10,75 +10,135 @@ import { AuthService } from '../../services/auth.service';
   standalone: true,
   imports: [CommonModule, RouterLink],
   template: `
-    <div class="container">
-      @if (event) {
-        <div class="header">
-          <img
-            [src]="getImageUrl(event.cover)"
-            (error)="onImageError($event)"
-            [alt]="event.title"
-            class="cover-large"
-          />
-          <div class="meta">
-            <h1>{{ event.title }}</h1>
-            <p class="date">{{ event.starts_at | date:'dd MMMM yyyy, HH:mm' }}</p>
-            <p class="location">{{ event.location.name }}, {{ event.location.address }}</p>
-            <p class="price">{{ event.ticket_price }} ₽</p>
-            <p class="available">Доступно билетов: {{ event.available }}</p>
+    @if (loading) {
+      <div class="container">
+        <div class="skeleton-detail">
+          <div class="skeleton-image-large"></div>
+          <div class="skeleton-info">
+            <div class="skeleton-line skeleton-title"></div>
+            <div class="skeleton-line skeleton-date"></div>
+            <div class="skeleton-line skeleton-location"></div>
+            <div class="skeleton-line skeleton-price"></div>
+            <div class="skeleton-line skeleton-btn"></div>
+          </div>
+        </div>
+      </div>
+    } @else if (event) {
+      <div class="container">
+        <div class="detail-layout">
+          <div class="detail-media">
+            <img
+              [src]="getImageUrl(event.cover)"
+              (error)="onImageError($event)"
+              [alt]="event.title"
+              class="detail-image"
+            />
+            @if (page && page.gallery && page.gallery.length > 0) {
+              <div class="gallery">
+                @for (img of page.gallery.slice(0, 3); track img) {
+                  <img [src]="getImageUrl(img)" class="gallery-thumb" loading="lazy" />
+                }
+              </div>
+            }
+          </div>
+
+          <div class="detail-info">
+            <div class="info-header">
+              <span class="badge">{{ event.type | titlecase }}</span>
+              <h1 class="detail-title">{{ event.title }}</h1>
+            </div>
+
+            <div class="info-meta">
+              <div class="meta-row">
+                <span class="meta-icon">📅</span>
+                <span class="meta-text">{{ event.starts_at | date:'EEEE, dd MMMM yyyy, HH:mm' }}</span>
+              </div>
+              <div class="meta-row">
+                <span class="meta-icon">📍</span>
+                <span class="meta-text">{{ event.location.name }}, {{ event.location.address }}</span>
+              </div>
+              <div class="meta-row">
+                <span class="meta-icon">🎟️</span>
+                <span class="meta-text">Доступно билетов: <strong>{{ event.available }}</strong></span>
+              </div>
+            </div>
+
+            <div class="info-price">
+              <span class="price-label">Цена от</span>
+              <span class="price-value">{{ event.ticket_price }} ₽</span>
+            </div>
 
             @if (currentUser) {
-              <button (click)="buyTicket()" [disabled]="isPurchasing || event.available === 0" class="btn-buy">
-                {{ isPurchasing ? 'Оформление...' : 'Купить билет' }}
+              <button 
+                (click)="buyTicket()" 
+                [disabled]="isPurchasing || event.available === 0" 
+                class="btn btn-success btn-large"
+              >
+                @if (isPurchasing) {
+                  <span class="spinner"></span> Оформление...
+                } @else {
+                  Купить билет
+                }
               </button>
             } @else {
-              <p class="prompt">Для покупки необходимо <a routerLink="/login">войти</a>.</p>
+              <div class="auth-prompt">
+                <p>Для покупки билета необходимо авторизоваться</p>
+                <a routerLink="/login" class="btn">Войти в аккаунт</a>
+              </div>
             }
           </div>
         </div>
 
-        <div class="content">
-          <h2>О мероприятии</h2>
-          <p>{{ event.description }}</p>
+        <div class="detail-content">
+          <div class="content-section">
+            <h2>О мероприятии</h2>
+            <p class="description">{{ event.description || 'Описание скоро появится' }}</p>
+          </div>
 
           @if (page) {
             @if (page.summary) {
-              <div class="summary">
-                <h3>Детали</h3>
+              <div class="content-section">
+                <h2>Детали</h2>
                 <p>{{ page.summary }}</p>
               </div>
             }
             @if (page.rating && page.rating.count > 0) {
-              <div class="rating">
-                <h3>Рейтинг: {{ page.rating.avg }} / 5 ({{ page.rating.count }} отзывов)</h3>
+              <div class="content-section rating-section">
+                <h2>Отзывы</h2>
+                <div class="rating-badge">
+                  <span class="rating-score">{{ page.rating.avg }}</span>
+                  <span class="rating-count">{{ page.rating.count }} отзывов</span>
+                </div>
               </div>
             }
           } @else {
-            <p style="color: #666; font-style: italic;">Страница мероприятия еще не заполнена организатором.</p>
+            <div class="content-section">
+              <p class="text-muted">Страница мероприятия еще не заполнена организатором.</p>
+            </div>
           }
         </div>
-      } @else {
-        <p>Загрузка мероприятия или мероприятие не найдено...</p>
-      }
-    </div>
+      </div>
+    } @else {
+      <div class="container">
+        <div class="empty-state">
+          <div class="empty-icon">🔍</div>
+          <h3>Мероприятие не найдено</h3>
+          <p>Возможно, оно было удалено или перенесено.</p>
+          <a routerLink="/" class="btn">Вернуться к афише</a>
+        </div>
+      </div>
+    }
   `,
-  styles: [`
-    .container { max-width: 1000px; margin: 0 auto; padding: 24px; font-family: sans-serif; }
-    .header { display: flex; gap: 32px; margin-bottom: 32px; flex-wrap: wrap; }
-    .cover-large { width: 100%; max-width: 400px; height: 300px; object-fit: cover; border-radius: 12px; background: #f0f0f0; }
-    .meta h1 { margin-top: 0; }
-    .price { font-size: 1.8em; font-weight: bold; color: #2e7d32; margin: 16px 0; }
-    .btn-buy { padding: 14px 28px; font-size: 1.1em; background: #d32f2f; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; }
-    .btn-buy:disabled { background: #ccc; cursor: not-allowed; }
-    .prompt { background: #fff3e0; padding: 12px; border-radius: 6px; }
-  `]
+  styleUrls: ['./event-detail.component.scss']
 })
 export class EventDetailComponent implements OnInit {
-  event: EventModel | null = null; 
+  event: EventModel | null = null;
   page: EventPage | null = null;
   currentUser: any = null;
   isPurchasing = false;
+  loading = true;
 
-  private readonly fallbackImage = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='300'%3E%3Crect width='100%25' height='100%25' fill='%23e0e0e0'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-size='16' fill='%23757575'%3EНет изображения%3C/text%3E%3C/svg%3E";
+  private readonly fallbackImage = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='600'%3E%3Crect width='100%25' height='100%25' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-size='24' fill='%2394a3b8'%3EНет изображения%3C/text%3E%3C/svg%3E";
 
   constructor(
     private route: ActivatedRoute,
@@ -89,12 +149,11 @@ export class EventDetailComponent implements OnInit {
 
   ngOnInit() {
     const id = Number(this.route.snapshot.paramMap.get('id'));
-
     this.authService.currentUser$.subscribe(user => this.currentUser = user);
 
     this.eventService.getEvent(id).subscribe({
-      next: (data) => this.event = data,
-      error: () => console.error('Ошибка загрузки мероприятия')
+      next: (data) => { this.event = data; this.loading = false; },
+      error: () => { this.loading = false; }
     });
 
     this.eventService.getEventPage(id).subscribe({
@@ -103,7 +162,7 @@ export class EventDetailComponent implements OnInit {
     });
   }
 
-  getImageUrl(cover: string | undefined): string {
+  getImageUrl(cover: string | undefined | null): string {
     if (!cover) return this.fallbackImage;
     if (cover.startsWith('http://') || cover.startsWith('https://')) return cover;
     return `http://localhost:8081/${cover}`;
@@ -116,10 +175,9 @@ export class EventDetailComponent implements OnInit {
 
   buyTicket() {
     if (!this.event || !this.currentUser) return;
-
     this.isPurchasing = true;
     const idempotencyKey = `buy-${this.event.id}-${Date.now()}-${Math.random().toString(36).substring(2)}`;
-
+    
     this.orderService.purchase(this.event.id, 1, idempotencyKey).subscribe({
       next: (order) => {
         this.isPurchasing = false;
