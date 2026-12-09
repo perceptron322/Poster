@@ -1,0 +1,241 @@
+.page-header {
+  margin-bottom: 32px;
+  
+  h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 8px 0;
+  }
+  
+  .subtitle {
+    font-size: 1.125rem;
+    color: #64748b;
+    margin: 0;
+  }
+}
+
+.orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.order-card {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: box-shadow 0.2s ease;
+
+  &:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  }
+
+  &.is-refunded {
+    opacity: 0.7;
+    background: #f8fafc;
+  }
+}
+
+.order-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+
+  &:hover {
+    background: #f8fafc;
+  }
+
+  .order-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+
+  .order-id {
+    font-size: 0.875rem;
+    color: #64748b;
+    font-weight: 500;
+  }
+
+  .event-title {
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: #0f172a;
+    margin: 0;
+  }
+
+  .order-total {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 4px;
+  }
+
+  .order-meta {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .toggle-icon {
+    font-size: 0.875rem;
+    color: #94a3b8;
+    transition: transform 0.2s ease;
+  }
+}
+
+.status-badge {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+
+  &.badge-success { background: #d1fae5; color: #065f46; }
+  &.badge-error { background: #fee2e2; color: #991b1b; }
+  &.badge-warning { background: #fef3c7; color: #92400e; }
+  &.badge-muted { background: #f1f5f9; color: #475569; }
+  &.badge-primary { background: #e0e7ff; color: #3730a3; }
+}
+
+.order-details {
+  padding: 0 24px 24px;
+  border-top: 1px solid #f1f5f9;
+  animation: slideDown 0.2s ease-out;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.tickets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.ticket-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover:not(.is-returned) {
+    border-color: #3b82f6;
+    background: #eff6ff;
+  }
+
+  &.is-returned {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #f1f5f9;
+  }
+
+  input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: #3b82f6;
+  }
+
+  .ticket-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+  }
+
+  .ticket-id {
+    font-weight: 600;
+    color: #0f172a;
+  }
+
+  .ticket-price {
+    font-size: 0.875rem;
+    color: #475569;
+  }
+
+  .ticket-status {
+    font-size: 0.75rem;
+    color: #64748b;
+    font-weight: 500;
+  }
+}
+
+.refund-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 20px;
+  border-top: 1px solid #e2e8f0;
+  margin-top: 20px;
+}
+
+.refund-hint {
+  margin: 0;
+  color: #475569;
+  font-size: 0.95rem;
+  
+  strong {
+    color: #0f172a;
+  }
+}
+
+.refunded-msg {
+  color: #64748b;
+  font-style: italic;
+  text-align: center;
+  padding: 16px 0;
+}
+
+.loading-state, .empty-state {
+  text-align: center;
+  padding: 64px 24px;
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+}
+
+.empty-state {
+  .empty-icon {
+    font-size: 3.5rem;
+    margin-bottom: 16px;
+    opacity: 0.6;
+  }
+  
+  h3 {
+    margin: 0 0 8px 0;
+    color: #0f172a;
+  }
+  
+  p {
+    color: #64748b;
+    margin-bottom: 24px;
+  }
+  
+  .btn {
+    display: inline-block;
+    padding: 10px 20px;
+    background: #4f46e5;
+    color: white;
+    border-radius: 8px;
+    text-decoration: none;
+    font-weight: 600;
+    
+    &:hover { background: #4338ca; }
+  }
+}

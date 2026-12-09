@@ -29,6 +29,10 @@ import { AuthService } from './core/services/auth.service';
                 }
 
                 <!-- Профиль пользователя -->
+                <a routerLink="/profile/orders" class="nav-link">
+                  <span>🎟️</span>
+                  <span>Мои заказы</span>
+                </a>
                 <a routerLink="/profile" class="nav-link">
                   <span class="user-avatar">{{ user.name | slice:0:1 | uppercase }}</span>
                   <span>{{ user.name }}</span>

@@ -7,6 +7,7 @@ import { EventDetailComponent } from './core/features/event-detail/event-detail.
 import { LoginComponent } from './core/features/auth/login.component';
 import { RegisterComponent } from './core/features/auth/register.component';
 import { ProfileComponent } from './core/features/profile/profile.component';
+import { MyOrdersPage } from './features/customer/my-orders/my-orders.page';
 
 export const routes: Routes = [
   // ==========================================
@@ -33,6 +34,15 @@ export const routes: Routes = [
       { path: 'events/:id/edit', loadComponent: () => import('./features/organizer/pages/event-form/event-form.page').then(m => m.EventFormPage) },
     ]
   },
+
+    {
+    path: 'profile',
+    canActivate: [/* ваш auth guard, если есть */],
+    children: [
+        { path: '', redirectTo: 'orders', pathMatch: 'full' },
+        { path: 'orders', component: MyOrdersPage }
+    ]
+    },
 
   // ==========================================
   // 3. ЗАГЛУШКА ДЛЯ НЕИЗВЕСТНЫХ ПУТЕЙ

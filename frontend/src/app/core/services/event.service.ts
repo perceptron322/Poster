@@ -62,7 +62,7 @@ export class EventService {
     let params = new HttpParams();
 
     if (filters.search) {
-      params = params.set('search', filters.search);
+      params = params.set('q', filters.search); // Было 'search', стало 'q'
     }
     if (filters.type) {
       params = params.set('type', filters.type);
@@ -111,7 +111,8 @@ export class EventService {
 
   // Для организатора
   getMyEvents(): Observable<EventModel[]> {
-    return this.http.get<EventModel[]>(`${this.baseUrl}/my`);
+    // Правильный путь согласно бэкенду: /api/v1/me/events
+    return this.http.get<EventModel[]>(`${environment.apiUrl}/me/events`);
   }
 
   createEvent(event: Partial<EventModel>): Observable<EventModel> {
