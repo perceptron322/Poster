@@ -1,5 +1,3 @@
-// frontend/src/app/core/utils/bloom-filter.ts
-
 export class BloomFilter {
   private bits: Uint8Array;
   private readonly m: number;
@@ -14,17 +12,16 @@ export class BloomFilter {
   private hash1(str: string): number {
     let hash = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) {
-      hash ^= str.charCodeAt(i);
-      // Math.imul обеспечивает 32-битное целочисленное умножение, как в Go
-      hash = Math.imul(hash, 0x01000193);
+      hash ^= str.charCodeAt(i) & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
     }
-    return hash >>> 0; // Беззнаковый сдвиг гарантирует uint32
+    return hash >>> 0;
   }
 
   private hash2(str: string): number {
     let hash = 5381;
     for (let i = 0; i < str.length; i++) {
-      hash = ((hash << 5) + hash + str.charCodeAt(i)) >>> 0;
+      hash = (Math.imul(hash, 33) + (str.charCodeAt(i) & 0xff)) >>> 0;
     }
     return hash >>> 0;
   }
@@ -33,28 +30,20 @@ export class BloomFilter {
     const h1 = this.hash1(str);
     const h2 = this.hash2(str);
     const positions: number[] = [];
-    
     for (let i = 0; i < this.k; i++) {
-      // Формула Кирша-Митценмахера, идентичная Go
-      let pos = (h1 + i * h2) % this.m;
-      // В JS оператор % может возвращать отрицательные числа для отрицательного делимого,
-      // хотя здесь h1 и h2 положительны, это хорошая практика безопасности
-      if (pos < 0) pos += this.m;
+      // эмуляция uint32-переполнения как в Go
+      const pos = ((h1 + Math.imul(i, h2)) >>> 0) % this.m;
       positions.push(pos);
     }
     return positions;
   }
 
   private setBit(position: number): void {
-    const byteIndex = Math.floor(position / 8);
-    const bitIndex = position % 8;
-    this.bits[byteIndex] |= (1 << bitIndex);
+    this.bits[position >>> 3] |= 1 << (position & 7);
   }
 
   private getBit(position: number): boolean {
-    const byteIndex = Math.floor(position / 8);
-    const bitIndex = position % 8;
-    return (this.bits[byteIndex] & (1 << bitIndex)) !== 0;
+    return (this.bits[position >>> 3] & (1 << (position & 7))) !== 0;
   }
 
   add(str: string): void {
