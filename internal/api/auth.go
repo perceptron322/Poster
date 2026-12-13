@@ -117,13 +117,11 @@ func (s *server) register(r request) (any, error) {
 
 		token, err = newSession(r.Context(), tx, u.ID)
 
-		// 🔥 ДОБАВЛЯЕМ EMAIL В НАШ СОБСТВЕННЫЙ ФИЛЬТР
-		s.emailBloom.Add(strings.TrimSpace(in.Email))
-
 		return u, err
 	})
 
 	if err == nil {
+		s.emailBloom.Add(strings.ToLower(strings.TrimSpace(in.Email)))
 		s.cookie(r, token, sessionSeconds)
 	}
 	return u, err

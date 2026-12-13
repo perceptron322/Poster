@@ -8,6 +8,7 @@ import { TuiButton, TuiNotificationService } from '@taiga-ui/core';
 // 🔥 ДОБАВЛЕНО: импорт типа Location
 import { EventService, EventModel, Location } from '../../../../core/services/event.service';
 import { EVENT_TYPES } from '../../../../core/utils/event-types'; 
+import { titleUniqueValidator } from '../../../../core/validators/title-unique.validator';
 
 @Component({
   selector: 'app-event-form',
@@ -348,7 +349,10 @@ export class EventFormPage implements OnInit {
   private eventId: string | null = null;
 
   protected form = this.fb.group({
-    title: ['', Validators.required], 
+    title: ['', 
+        [Validators.required, Validators.minLength(3), Validators.maxLength(200)],
+        [titleUniqueValidator()] // 🔥 Async-валидатор
+    ],
     description: ['', Validators.required], 
     cover: [''],
     ticketPrice: ['0', [Validators.required, Validators.min(0)]],

@@ -14,7 +14,7 @@ export function emailUniqueValidator(): AsyncValidatorFn {
 
     return timer(400).pipe(
       switchMap(() => {
-        return from(service.checkEmail(control.value)).pipe(
+        return of(service.checkEmail(control.value)).pipe(
           tap(status => {
             // 🔥 ОТЛАДКА: Вы увидите это в консоли браузера (F12)
             console.log(`[Bloom Debug] Email: "${control.value}" -> Статус: ${status}`);

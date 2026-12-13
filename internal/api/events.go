@@ -88,7 +88,25 @@ func (s *server) createEvent(r request) (any, error) {
 	if err := e.validate(true); err != nil {
 		return nil, err
 	}
-	return transaction(r.Context(), s.db, func(tx *sql.Tx) (event, error) {
+
+	// 🔥 Проверка уникальности названия через фильтр Блума
+	normalized := strings.ToLower(strings.TrimSpace(*e.Title))
+
+	if s.titleBloom.Test(normalized) {
+		// Возможно ложное срабатывание — уточняем в БД
+		var exists bool
+		err := s.db.QueryRowContext(r.Context(),
+			"SELECT EXISTS(SELECT 1 FROM events WHERE lower(title)=$1 AND status <> 'cancelled')",
+			normalized).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, conflict("Мероприятие с таким названием уже существует")
+		}
+	}
+
+	created, err := transaction(r.Context(), s.db, func(tx *sql.Tx) (event, error) {
 		var id int
 		err := tx.QueryRowContext(r.Context(), `INSERT INTO events(title,description,cover,datetime,duration,type,ticket_price,location_id,user_id)
 			VALUES($1,$2,$3,$4,$5::integer*interval '1 minute',$6,$7,$8,$9) RETURNING event_id`,
@@ -101,6 +119,14 @@ func (s *server) createEvent(r request) (any, error) {
 		}
 		return getEvent(r.Context(), tx, id)
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Добавляем в фильтр только после успешного коммита
+	s.titleBloom.Add(normalized)
+
+	return created, nil
 }
 
 type lockedEvent struct {

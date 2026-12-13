@@ -48,6 +48,19 @@ func NewCustomBloomFilter(expectedItems uint, fpRate float64) *CustomBloomFilter
 		k:    k,
 	}
 }
+func (f *CustomBloomFilter) Test(str string) bool {
+	h1 := hash1(str)
+	h2 := hash2(str)
+	for i := uint(0); i < f.k; i++ {
+		pos := (h1 + uint32(i)*h2) % uint32(f.m)
+		byteIndex := pos / 8
+		bitIndex := pos % 8
+		if f.bits[byteIndex]&(1<<bitIndex) == 0 {
+			return false
+		}
+	}
+	return true
+}
 
 func hash1(str string) uint32 {
 	var hash uint32 = 0x811c9dc5
@@ -87,6 +100,7 @@ type server struct {
 	cache        *redis.Client
 	secureCookie bool
 	emailBloom   *CustomBloomFilter // 🔥 Используем нашу реализацию
+	titleBloom   *CustomBloomFilter
 }
 
 type request struct {
@@ -105,9 +119,11 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 		cache:        cache,
 		secureCookie: secureCookie,
 		emailBloom:   NewCustomBloomFilter(100000, 0.01),
+		titleBloom:   NewCustomBloomFilter(50000, 0.01),
 	}
 
 	s.loadExistingEmailsToBloom()
+	s.loadExistingTitlesToBloom()
 
 	mux := http.NewServeMux()
 	docs.Register(mux)
@@ -158,6 +174,7 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("GET "+base+"/locations/{id}/bookings", "", 200, s.bookings)
 	route("GET "+base+"/events", "", 200, s.catalog)
 	route("GET "+base+"/events/popular", "", 200, s.popularEvents)
+	route("GET "+base+"/events/title-bloom", "", 200, s.titleBloomFilter)
 	route("GET "+base+"/reports/events", "", 200, s.cachedEventReport)
 	route("GET "+base+"/events/{id}", "", 200, s.publicEvent)
 	route("GET "+base+"/me/events", "organizer", 200, s.myEvents)
@@ -200,6 +217,43 @@ func (s *server) loadExistingEmailsToBloom() {
 		}
 	}
 	log.Printf("✅ Собственный фильтр Блума инициализирован: загружено %d email-ов (m=%d, k=%d)", count, s.emailBloom.m, s.emailBloom.k)
+}
+
+func (s *server) loadExistingTitlesToBloom() {
+	rows, err := s.db.QueryContext(context.Background(),
+		"SELECT title FROM events WHERE status <> 'cancelled'")
+	if err != nil {
+		log.Printf("⚠️ Не удалось загрузить названия в фильтр: %v", err)
+		return
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err == nil {
+			s.titleBloom.Add(normalizeTitle(title))
+			count++
+		}
+	}
+	log.Printf("✅ Фильтр названий инициализирован: загружено %d (m=%d, k=%d)",
+		count, s.titleBloom.m, s.titleBloom.k)
+}
+
+func normalizeTitle(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ToLower(s)
+	// Убираем множественные пробелы
+	s = strings.Join(strings.Fields(s), " ")
+	return s
+}
+
+func (s *server) titleBloomFilter(r request) (any, error) {
+	return map[string]any{
+		"num_bits":    s.titleBloom.m,
+		"num_hashes":  s.titleBloom.k,
+		"bits_base64": s.titleBloom.ToBase64(),
+	}, nil
 }
 
 func (s *server) emailBloomFilter(r request) (any, error) {
