@@ -16,3 +16,35 @@ curl -X POST http://localhost:8081/api/v1/events/1/reservations -b cookies.txt �
 make test-integration     ## Интеграционные тесты HTTP-сценариев (CRUD + атомарное резервирование)
 
 make test-integration-count      ## Проверка идемпотентности: те же тесты дважды подряд (-count=2)
+
+
+
+db.event_pages.updateMany(
+  {},
+  [
+    {
+      $set: {
+        gallery: [
+          { $switch: {
+              branches: [
+                { case: { $eq: ["$event.type", "concert"] },  then: "https://ponominalu.ru/media/i/536x360/36-89-3689f2ef03b759439e924dfac311758d.jpg" },
+                { case: { $eq: ["$event.type", "lecture"] },  then: "https://avatars.dzeninfra.ru/get-zen_doc/271828/pub_685ae6e43834b13f50d463cd_685aeb38590b5e03dfe17105/scale_1200" },
+                { case: { $eq: ["$event.type", "theatre"] },  then: "https://cdn.culture.ru/images/313e195e-1619-5433-8ba5-e2da2290a6a5" },
+                { case: { $eq: ["$event.type", "festival"] }, then: "https://avatars.mds.yandex.net/i?id=9d8d489d89e99c325e61c465fc1712f4ee0c1c6d-3980708-images-thumbs&n=13" },
+              ],
+              default: "https://avatars.mds.yandex.net/i?id=2d8113cffd5acf1d96e8b7154da6becc_l-5332192-images-thumbs&n=13"
+          }},
+          { $switch: {
+              branches: [
+                { case: { $eq: ["$event.type", "concert"] },  then: "https://avatars.mds.yandex.net/i?id=89f95ad1232e1031441de64a13a9031e_l-5381901-images-thumbs&n=13" },
+                { case: { $eq: ["$event.type", "lecture"] },  then: "https://avatars.mds.yandex.net/i?id=bf4e4e44482b29712a4f60e5e34ac22111285d42-9705232-images-thumbs&n=13" },
+                { case: { $eq: ["$event.type", "theatre"] },  then: "https://avatars.mds.yandex.net/i?id=9648b2b532bd2d9432bee68204d41651_l-5326992-images-thumbs&n=13" },
+                { case: { $eq: ["$event.type", "festival"] }, then: "https://avatars.mds.yandex.net/i?id=e71df400053676c4825ca9a25f047267_l-4320611-images-thumbs&n=13" },
+              ],
+              default: "https://avatars.mds.yandex.net/i?id=8d0924640f09c6489e8157fa0fe5ac1d_l-5026366-images-thumbs&n=13"
+          }}
+        ]
+      }
+    }
+  ]
+)

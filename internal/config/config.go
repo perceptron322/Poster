@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -18,6 +19,12 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
+	// 🔥 DEBUG: что видит Go
+	log.Printf("DEBUG: MONGO_URI=%q", os.Getenv("MONGO_URI"))
+	log.Printf("DEBUG: MONGO_PORT=%q", os.Getenv("MONGO_PORT"))
+	log.Printf("DEBUG: MONGO_HOST=%q", os.Getenv("MONGO_HOST"))
+	log.Printf("DEBUG: MONGO_PASSWORD set=%v", os.Getenv("MONGO_PASSWORD") != "")
+
 	dbURL, err := databaseURL()
 	if err != nil {
 		return nil, err
@@ -26,14 +33,19 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("COOKIE_SECURE: %w", err)
 	}
-	return &Config{
+
+	cfg := &Config{
 		CookieSecure: secure,
 		ServerPort:   envOr("SERVER_PORT", "8081"),
 		DatabaseURL:  dbURL,
 		MongoURI:     mongoURI(),
 		MongoDB:      envOr("MONGO_DB", "poster_content"),
 		RedisURL:     envOr("REDIS_URL", "redis://localhost:6379/0"),
-	}, nil
+	}
+
+	log.Printf("DEBUG: cfg.MongoURI=%q", cfg.MongoURI)
+
+	return cfg, nil
 }
 
 func (c *Config) String() string {
@@ -67,7 +79,7 @@ func mongoURI() string {
 		Scheme: "mongodb",
 		Host: net.JoinHostPort(
 			envOr("MONGO_HOST", "localhost"),
-			envOr("MONGO_PORT", "27017"),
+			envOr("MONGO_PORT", "27018"),
 		),
 		Path: "/" + envOr("MONGO_DB", "poster_content"),
 	}

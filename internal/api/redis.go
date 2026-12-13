@@ -203,9 +203,12 @@ func (s *server) cachedPublicEvent(r request) (any, error) {
 	ctx := r.Context()
 	var e event
 
+	r.writer.Header().Set("Access-Control-Expose-Headers", "X-Cache-Status")
+
 	body, err := s.cache.Get(ctx, eventCacheKey(r.id)).Bytes()
 	if err == nil {
 		if err := json.Unmarshal(body, &e); err == nil {
+			r.writer.Header().Set("X-Cache-Status", "HIT (Redis)")
 			s.recordEventView(ctx, e.ID)
 			return e, nil
 		}
@@ -213,6 +216,8 @@ func (s *server) cachedPublicEvent(r request) (any, error) {
 	} else if !errors.Is(err, redis.Nil) {
 		log.Printf("Redis: кэш мероприятия %d недоступен: %v", r.id, err)
 	}
+
+	r.writer.Header().Set("X-Cache-Status", "MISS (PostgreSQL)")
 
 	e, err = scanEvent(s.db.QueryRowContext(ctx, eventSelect+" WHERE e.event_id=$1 AND "+upcoming, r.id))
 	if err != nil {

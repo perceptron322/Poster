@@ -16,6 +16,7 @@ import (
 var mongoUnavailable = &problem{503, "unavailable", "MongoDB недоступна"}
 
 func contentError(err error) error {
+	log.Printf("contentError: %v", err)
 	var serverErr mongo.ServerError
 	switch {
 	case err == nil:

@@ -1,7 +1,8 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams ,HttpResponse} from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { map, tap } from 'rxjs/operators';
 
 export interface EventFilters {
   search?: string;
@@ -102,7 +103,23 @@ export class EventService {
   }
 
   getEvent(id: number): Observable<EventModel> {
-    return this.http.get<EventModel>(`${this.baseUrl}/${id}`);
+    return this.http.get<EventModel>(`${this.baseUrl}/${id}`, { observe: 'response' }).pipe(
+      // 1. tap выполняет побочный эффект (логирование), но пропускает ответ дальше неизменным
+      tap((response: HttpResponse<EventModel>) => {
+        const cacheStatus = response.headers.get('X-Cache-Status');
+        
+        if (cacheStatus?.includes('Redis')) {
+          console.log(`%c⚡ [REDIS] Данные мероприятия ${id} получены из кэша!`, 'color: #155724; font-weight: bold; background: #d4edda; padding: 4px 8px; border-radius: 4px;');
+        } else if (cacheStatus?.includes('PostgreSQL')) {
+          console.log(`%c🗄️ [POSTGRESQL] Данные мероприятия ${id} получены из базы (Cache Miss)!`, 'color: #004085; font-weight: bold; background: #cce5ff; padding: 4px 8px; border-radius: 4px;');
+        } else {
+          console.log(`ℹ️ [UNKNOWN] Статус кэша: ${cacheStatus || 'не указан'}`);
+        }
+      }),
+      // 2. map преобразует весь HttpResponse обратно в простой EventModel, 
+      // чтобы компоненты, которые используют этот сервис, не сломались
+      map((response: HttpResponse<EventModel>) => response.body as EventModel)
+    );
   }
 
   getEventPage(id: number): Observable<EventPage> {
