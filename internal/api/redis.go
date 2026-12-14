@@ -4,13 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
+	"github.com/perceptron322/poster/internal/observability"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -76,12 +75,17 @@ func init() {
 // against the replica when the primary is unavailable. Redis replicas are
 // read-only; all mutations continue to use cache.
 func (s *server) cacheGet(ctx context.Context, key string) ([]byte, error) {
-	body, err := s.cache.Get(ctx, key).Bytes()
+	read := func(client *redis.Client) ([]byte, error) {
+		readCtx, cancel := context.WithTimeout(ctx, cacheIOTimeout)
+		defer cancel()
+		return client.Get(readCtx, key).Bytes()
+	}
+	body, err := read(s.cache)
 	if err == nil || errors.Is(err, redis.Nil) {
 		return body, err
 	}
 	if s.cacheReplica != nil {
-		if replicaBody, replicaErr := s.cacheReplica.Get(ctx, key).Bytes(); replicaErr == nil || errors.Is(replicaErr, redis.Nil) {
+		if replicaBody, replicaErr := read(s.cacheReplica); replicaErr == nil || errors.Is(replicaErr, redis.Nil) {
 			return replicaBody, replicaErr
 		}
 	}
@@ -106,7 +110,7 @@ func eventStockKey(id int) string {
 
 func (s *server) syncEventStock(ctx context.Context, id, available int) {
 	if err := s.cache.HSet(ctx, eventStockKey(id), "available", available).Err(); err != nil {
-		log.Printf("Redis: не удалось синхронизировать остаток мероприятия %d: %v", id, err)
+		observability.Logger(ctx).Warn("stock_sync_error", "event_id", id, "error_type", observability.ErrorType(err))
 	}
 }
 
@@ -159,9 +163,7 @@ func (s *server) reserveTicket(r request) (any, error) {
 			return nil, conflict("Билеты закончились в момент резервирования")
 		}
 		// Инфраструктурная ошибка Redis
-		log.Printf("reserveLua error: %v | stock=%s booking=%s qty=%d ttl=%d",
-			err, eventStockKey(r.id), ticketReservationKey(r.id, r.user.ID),
-			quantity, int(ticketReservationTTL.Seconds()))
+		observability.Logger(ctx).Warn("reservation_error", "event_id", r.id, "error_type", observability.ErrorType(err))
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
 
@@ -184,7 +186,7 @@ func (s *server) reserveTicket(r request) (any, error) {
 			}
 		}
 	}
-	log.Printf("reserveLua unexpected result: %T %v", result, result)
+	observability.Logger(ctx).Error("reservation_invalid_result", "event_id", r.id)
 	return nil, &problem{500, "internal_error", "Ошибка обработки резервирования"}
 }
 
@@ -216,46 +218,24 @@ func (s *server) invalidateTicketReservation(ctx context.Context, id int) {
 	iter := s.cache.Scan(ctx, 0, fmt.Sprintf("poster:reservation:event:%d:*", id), 100).Iterator()
 	for iter.Next(ctx) {
 		if err := s.cache.Del(ctx, iter.Val()).Err(); err != nil {
-			log.Printf("Redis: не удалось сбросить резерв мероприятия %d: %v", id, err)
+			observability.Logger(ctx).Warn("reservation_invalidate_error", "event_id", id, "error_type", observability.ErrorType(err))
 		}
 	}
 	if err := iter.Err(); err != nil {
-		log.Printf("Redis: ошибка сканирования резервов мероприятия %d: %v", id, err)
+		observability.Logger(ctx).Warn("reservation_scan_error", "event_id", id, "error_type", observability.ErrorType(err))
 	}
 }
 
 func (s *server) cachedPublicEvent(r request) (any, error) {
-	ctx := r.Context()
-	var e event
-
-	r.writer.Header().Set("Access-Control-Expose-Headers", "X-Cache-Status")
-
-	body, err := s.cacheGet(ctx, eventCacheKey(r.id))
-	if err == nil {
-		if err := json.Unmarshal(body, &e); err == nil {
-			r.writer.Header().Set("X-Cache-Status", "HIT (Redis)")
-			s.recordEventView(ctx, e.ID)
-			return e, nil
-		}
-		log.Printf("Redis: повреждён кэш мероприятия %d", r.id)
-	} else if !errors.Is(err, redis.Nil) {
-		log.Printf("Redis: кэш мероприятия %d недоступен: %v", r.id, err)
-	}
-
-	r.writer.Header().Set("X-Cache-Status", "MISS (PostgreSQL)")
-
-	e, err = scanEvent(s.db.QueryRowContext(ctx, eventSelect+" WHERE e.event_id=$1 AND "+upcoming, r.id))
+	e, status, err := cachedValue(s, r.Context(), eventCacheKey(r.id), eventCacheTTL, "PostgreSQL", func(ctx context.Context) (event, error) {
+		return scanEvent(s.db.QueryRowContext(ctx, eventSelect+" WHERE e.event_id=$1 AND "+upcoming, r.id))
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if body, err := json.Marshal(e); err == nil {
-		if err := s.cache.Set(ctx, eventCacheKey(e.ID), body, eventCacheTTL).Err(); err != nil {
-			log.Printf("Redis: не удалось сохранить кэш мероприятия %d: %v", e.ID, err)
-		}
-	}
-
-	s.recordEventView(ctx, e.ID)
+	r.writer.Header().Add("Access-Control-Expose-Headers", "X-Cache-Status")
+	r.writer.Header().Set("X-Cache-Status", status)
+	s.recordEventView(r.Context(), e.ID)
 	return e, nil
 }
 
@@ -263,7 +243,7 @@ func (s *server) invalidateEventCache(ctx context.Context, id int) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	if err := s.cache.Del(ctx, eventCacheKey(id)).Err(); err != nil && !errors.Is(err, redis.Nil) {
-		log.Printf("Redis: не удалось сбросить кэш мероприятия %d: %v", id, err)
+		observability.Logger(ctx).Warn("cache_invalidate_error", "event_id", id, "error_type", observability.ErrorType(err))
 	}
 }
 
@@ -281,7 +261,7 @@ func (s *server) recordEventView(ctx context.Context, id int) {
 	pipe.ZIncrBy(ctx, key, 1, strconv.Itoa(id))
 	pipe.ExpireAt(ctx, key, expires)
 	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("Redis: не удалось учесть просмотр мероприятия %d: %v", id, err)
+		observability.Logger(ctx).Warn("view_record_error", "event_id", id, "error_type", observability.ErrorType(err))
 	}
 }
 
@@ -306,7 +286,7 @@ func (s *server) popularEvents(r request) (any, error) {
 	for _, value := range values {
 		id, err := strconv.Atoi(value.Member.(string))
 		if err != nil {
-			log.Printf("Redis: неверный идентификатор в рейтинге: %v", value.Member)
+			observability.Logger(r.Context()).Warn("ranking_invalid_member")
 			continue
 		}
 		items = append(items, popularEvent{EventID: id, Views: int64(value.Score)})
@@ -327,39 +307,15 @@ type eventReport struct {
 }
 
 func (s *server) cachedEventReport(r request) (any, error) {
-	ctx := r.Context()
-	started := time.Now()
-
-	body, err := s.cacheGet(ctx, eventReportCacheKey)
-	if err == nil {
+	report, status, err := cachedValue(s, r.Context(), eventReportCacheKey, eventReportCacheTTL, "MongoDB", func(ctx context.Context) (eventReport, error) {
 		var report eventReport
-		if json.Unmarshal(body, &report) == nil {
-			log.Printf("Report cache HIT duration=%s", time.Since(started))
-			return report, nil
-		}
-		log.Printf("Redis: повреждён кэш отчёта")
-	} else if !errors.Is(err, redis.Nil) {
-		log.Printf("Redis: кэш отчёта недоступен: %v", err)
-	}
-
-	log.Printf("Report cache MISS")
-
-	var report eventReport
-	err = s.content.Collection("event_report_summary").
-		FindOne(ctx, bson.M{"_id": "summary"}).
-		Decode(&report)
+		err := s.content.Collection("event_report_summary").FindOne(ctx, bson.M{"_id": "summary"}).Decode(&report)
+		return report, contentError(err)
+	})
 	if err != nil {
-		log.Printf("Report MongoDB query failed: %v", err)
-		return nil, contentError(err)
+		return nil, err
 	}
-
-	body, err = json.Marshal(report)
-	if err == nil {
-		if err := s.cache.Set(ctx, eventReportCacheKey, body, eventReportCacheTTL).Err(); err != nil {
-			log.Printf("Redis: не удалось сохранить кэш отчёта: %v", err)
-		}
-	}
-
-	log.Printf("Report loaded from MongoDB duration=%s", time.Since(started))
+	r.writer.Header().Add("Access-Control-Expose-Headers", "X-Cache-Status")
+	r.writer.Header().Set("X-Cache-Status", status)
 	return report, nil
 }

@@ -142,7 +142,7 @@ reset:
 	$(MAKE) migrate
 
 test-api: build
-	python3 scripts/test-api.py
+	python3 -B scripts/test-api.py
 
 run:
 	set -a && . ./.env && set +a && go run ./cmd/api
@@ -437,3 +437,9 @@ cache-lab-benchmark:
 redis-shell:
 	@echo "🔌 Подключение к Redis (пользователь: poster_app)..."
 	@docker compose exec redis redis-cli --user poster_app -a $(REDIS_PASSWORD) --no-auth-warning
+
+
+.PHONY: test-stampede
+test-stampede: build
+	go test ./internal/cacheload -run TestStampedeLoad -count=1 -v
+	python3 -B scripts/test-api.py --stampede-output docs/performance/stampede.json

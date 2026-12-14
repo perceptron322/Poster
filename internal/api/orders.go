@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"regexp"
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/perceptron322/poster/internal/observability"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -159,7 +159,7 @@ func (s *server) purchase(r request) (any, error) {
 		if reservationValue != "" {
 			const cleanupScript = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`
 			if e := s.cache.Eval(context.WithoutCancel(ctx), cleanupScript, []string{reservationKey}, reservationValue).Err(); e != nil {
-				log.Printf("Redis: заказ подтверждён, но резерв мероприятия %d не очищен: %v", in.EventID, e)
+				observability.Logger(ctx).Warn("reservation_cleanup_error", "event_id", in.EventID, "error_type", observability.ErrorType(e))
 			}
 		}
 	}

@@ -1,4 +1,5 @@
 """Black-box checks. PostgreSQL 16 and MongoDB 7 run in disposable containers."""
+import argparse
 import concurrent.futures
 import contextlib
 import datetime as dt
@@ -13,6 +14,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+from stampede import exercise_stampede
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +41,10 @@ class Client:
         with response:
             raw = response.read()
             assert response.status == status, (method, path, response.status, raw, status)
+            correlation = response.headers.get("X-Correlation-ID")
+            assert correlation and len(correlation) <= 64, "Missing correlation ID"
+            if headers and headers.get("X-Correlation-ID"):
+                assert correlation == headers["X-Correlation-ID"]
             value = json.loads(raw) if raw else None
             if status >= 400:
                 assert "code" in value and "message" in value, value
@@ -61,7 +68,7 @@ def redis_cli(container, admin_user, admin_password, *args):
                capture_output=True).stdout.strip()
 
 
-def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password):
+def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password, stampede_output=None):
     with urllib.request.urlopen(base + "/", timeout=5) as response:
         assert response.url == base + "/swagger/"
         assert b"SwaggerUIBundle(" in response.read()
@@ -129,6 +136,10 @@ def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, re
     mongo("db.event_report_summary.insertOne({_id:'summary',by_type:[{_id:'concert',count:1}],by_rating_bucket:[],top_rated_events:[],refreshed_at:new Date(),source_collection:'event_pages'})")
     report = guest.call("GET", api + "/reports/events")
     assert report["source_collection"] == "event_pages" and report["by_type"][0]["_id"] == "concert"
+    if stampede_output:
+        exercise_stampede(base, mongo,
+                          lambda *args: redis_cli(redis_master, redis_admin_user, redis_admin_password, *args),
+                          stampede_output)
     for version in ("{}", "{schemaVersion:Int32(1)}"):
         mongo(f"db.event_pages.updateOne({{_id:{eid}}},[{{$unset:['schemaVersion','content']}},{{$set:{{summary:'V1'}}}},{{$set:{version}}}])")
         assert guest.call("GET", page)["summary"] == "V1"
@@ -251,9 +262,14 @@ def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, re
     assert guest.call("GET", event_path)["title"] == cached_event["title"]
     run("docker", "stop", redis_replica, stdout=subprocess.DEVNULL)
     guest.call("GET", events + "/popular", 503)
+    # Both cache nodes are down: the report must still come from MongoDB.
+    assert guest.call("GET", api + "/reports/events")["source_collection"] == "event_pages"
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stampede-output", help="Run concurrent cold/warm/expired cache checks and save JSON")
+    args = parser.parse_args()
     env = {**os.environ, "POSTGRES_PASSWORD": secrets.token_hex(20), "COOKIE_SECURE": "false"}
     network = run("docker", "network", "create", "poster-test-" + secrets.token_hex(5),
                   capture_output=True).stdout.strip()
@@ -368,7 +384,7 @@ def main():
         with subprocess.Popen([ROOT / "bin/api"], env=env, cwd=ROOT) as process:
             try:
                 wait_for(lambda: Client(base).call("GET", "/readyz") == {"status": "ok"})
-                exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password)
+                exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password, args.stampede_output)
                 run("docker", "stop", mongo_container, stdout=subprocess.DEVNULL)
                 Client(base).call("GET", "/readyz", 503)
                 Client(base).call("GET", "/api/v1/performers", 503)

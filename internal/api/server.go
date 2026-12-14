@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"math"
 	"mime"
 	"net"
@@ -21,10 +21,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"github.com/perceptron322/poster/docs"
+	"github.com/perceptron322/poster/internal/cacheload"
+	"github.com/perceptron322/poster/internal/observability"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-
-	"github.com/perceptron322/poster/docs"
 )
 
 // CustomBloomFilter — наша собственная, кросс-языковая реализация
@@ -97,6 +98,7 @@ func (f *CustomBloomFilter) ToBase64() string {
 }
 
 type server struct {
+	cacheLoads   cacheload.Group
 	db           *sql.DB
 	content      *mongo.Database
 	cache        *redis.Client
@@ -142,11 +144,11 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 			if role != "" {
 				u, err := s.currentUser(r)
 				if err != nil {
-					writeError(w, err)
+					writeRequestError(req.Context(), w, err)
 					return
 				}
 				if role == "organizer" && u.Role != role {
-					writeError(w, forbidden)
+					writeRequestError(req.Context(), w, forbidden)
 					return
 				}
 				r.user = u
@@ -155,13 +157,13 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 				var err error
 				r.id, err = positiveID(raw)
 				if err != nil {
-					writeError(w, err)
+					writeRequestError(req.Context(), w, err)
 					return
 				}
 			}
 			value, err := fn(r)
 			if err != nil {
-				writeError(w, err)
+				writeRequestError(req.Context(), w, err)
 				return
 			}
 			if status == http.StatusNoContent {
@@ -203,14 +205,14 @@ func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie 
 	route("POST "+base+"/events/{id}/reviews/bulk", "user", 200, s.addReviewsBulk)
 
 	protection := http.NewCrossOriginProtection()
-	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, forbidden) }))
-	return protection.Handler(mux)
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { writeRequestError(req.Context(), w, forbidden) }))
+	return observability.HTTP(protection.Handler(mux))
 }
 
 func (s *server) loadExistingEmailsToBloom() {
 	rows, err := s.db.QueryContext(context.Background(), "SELECT lower(email) FROM users")
 	if err != nil {
-		log.Printf("⚠️ Не удалось загрузить email в фильтр: %v", err)
+		slog.Warn("bloom_load_error", "field", "email", "error_type", observability.ErrorType(err))
 		return
 	}
 	defer rows.Close()
@@ -223,14 +225,14 @@ func (s *server) loadExistingEmailsToBloom() {
 			count++
 		}
 	}
-	log.Printf("✅ Собственный фильтр Блума инициализирован: загружено %d email-ов (m=%d, k=%d)", count, s.emailBloom.m, s.emailBloom.k)
+	slog.Info("bloom_loaded", "field", "email", "count", count)
 }
 
 func (s *server) loadExistingTitlesToBloom() {
 	rows, err := s.db.QueryContext(context.Background(),
 		"SELECT title FROM events WHERE status <> 'cancelled'")
 	if err != nil {
-		log.Printf("⚠️ Не удалось загрузить названия в фильтр: %v", err)
+		slog.Warn("bloom_load_error", "field", "title", "error_type", observability.ErrorType(err))
 		return
 	}
 	defer rows.Close()
@@ -243,8 +245,7 @@ func (s *server) loadExistingTitlesToBloom() {
 			count++
 		}
 	}
-	log.Printf("✅ Фильтр названий инициализирован: загружено %d (m=%d, k=%d)",
-		count, s.titleBloom.m, s.titleBloom.k)
+	slog.Info("bloom_loaded", "field", "title", "count", count)
 }
 
 func normalizeTitle(s string) string {
@@ -300,11 +301,15 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
-		log.Printf("Ответ HTTP: %v", err)
+		slog.Warn("http_write_error", "correlation_id", w.Header().Get(observability.CorrelationHeader), "error_type", observability.ErrorType(err))
 	}
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	writeRequestError(context.Background(), w, err)
+}
+
+func writeRequestError(ctx context.Context, w http.ResponseWriter, err error) {
 	var p *problem
 	var pg *pq.Error
 	switch {
@@ -327,13 +332,13 @@ func writeError(w http.ResponseWriter, err error) {
 	default:
 	}
 	if p == nil {
-		if pg != nil {
-			log.Printf("Ошибка БД: SQLSTATE %s", pg.Code)
-		} else {
-			log.Printf("Внутренняя ошибка: %T", err)
-		}
 		p = &problem{500, "internal_error", "Внутренняя ошибка сервера"}
 	}
+	attrs := []any{"status", p.status, "code", p.Code, "error_type", observability.ErrorType(err)}
+	if pg != nil {
+		attrs = append(attrs, "sqlstate", string(pg.Code))
+	}
+	observability.Logger(ctx).Warn("request_error", attrs...)
 	writeJSON(w, p.status, p)
 }
 
@@ -437,7 +442,7 @@ func (s *server) ready(r request) (any, error) {
 		return nil, &problem{503, "unavailable", "PostgreSQL недоступен"}
 	}
 	if err := s.content.Client().Ping(ctx, nil); err != nil {
-		log.Printf("MongoDB readiness check failed: %T", err)
+		observability.Logger(ctx).Warn("readiness_error", "store", "mongodb", "error_type", observability.ErrorType(err))
 		return nil, mongoUnavailable
 	}
 	if err := s.cache.Ping(ctx).Err(); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/perceptron322/poster/internal/api"
 	"github.com/perceptron322/poster/internal/config"
 	"github.com/perceptron322/poster/internal/database"
+	"github.com/perceptron322/poster/internal/observability"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
@@ -62,6 +63,8 @@ func metricsMiddleware(next http.Handler) http.Handler {
 }
 
 func main() {
+	observability.Configure(os.Stdout)
+	redis.SetLogger(observability.RedisLogger{})
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -77,12 +80,14 @@ func main() {
 	if err != nil {
 		log.Fatal("Некорректный REDIS_URL")
 	}
+	redisOptions.ContextTimeoutEnabled = true
 	cache := redis.NewClient(redisOptions)
 	defer cache.Close()
 	replicaOptions, err := redis.ParseURL(cfg.RedisReplicaURL)
 	if err != nil {
 		log.Fatal("Некорректный REDIS_REPLICA_URL")
 	}
+	replicaOptions.ContextTimeoutEnabled = true
 	cacheReplica := redis.NewClient(replicaOptions)
 	defer cacheReplica.Close()
 	content, err := mongo.Connect(options.Client().ApplyURI(cfg.MongoURI).
