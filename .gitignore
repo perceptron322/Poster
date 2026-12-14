@@ -28,4 +28,6 @@ vendor/
 .DS_Store
 
 # Логи
-*.log
+*.lognode_modules/
+/package.json
+/package-lock.json

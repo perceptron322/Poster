@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
 	"slices"
 	"time"
 
+	"github.com/perceptron322/poster/internal/observability"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -254,6 +254,6 @@ func (s *server) syncSnapshot(ctx context.Context, id int) {
 		return struct{}{}, err
 	})
 	if err != nil {
-		log.Printf("Не удалось обновить снимок мероприятия %d в MongoDB", id)
+		observability.Logger(ctx).Warn("snapshot_sync_error", "event_id", id, "error_type", observability.ErrorType(err))
 	}
 }

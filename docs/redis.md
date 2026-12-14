@@ -1,6 +1,8 @@
 # Redis: кэш мероприятий и резервирование билетов
 
-Redis уже входит в Compose и подключён через `REDIS_URL`. PostgreSQL остаётся источником истины для мероприятий и оплаченных заказов. MongoDB хранит дополнительный контент.
+Redis master, replica и три Sentinel входят в Compose. ACL для приложения, Sentinel, связи между Sentinel и репликации формируется при запуске из `.env`; каждый Redis-узел хранит writable runtime-конфигурацию в своём persistent volume, включая credentials репликации, чтобы бывший master мог подключиться к новому после переключения. Redis persistence использует AOF (`appendfsync everysec`) и периодические RDB snapshots. PostgreSQL остаётся источником истины для мероприятий и оплаченных заказов. MongoDB хранит дополнительный контент.
+
+Sentinel отслеживают master `poster-master`. Кворум — два Sentinel из трёх. При отказе master Sentinel выбирают доступную replica, переводят её в master и переподключают остальные узлы. API подключается через `redis.NewFailoverClient`, перечисляя три Sentinel; после выборов go-redis повторно запрашивает адрес master и пересоздаёт соединения. API запускается внутри Compose-сети командой `make run`, чтобы видеть DNS-имена узлов Redis, которые Sentinel возвращают клиенту. Sentinel не обеспечивают непрерывность каждого запроса: пока идёт выбор, отдельная Redis-операция может завершиться ошибкой. Репликация асинхронна, поэтому запись, не дошедшая до replica, может потеряться при отказе.
 
 ## Сценарии
 
@@ -10,7 +12,7 @@ Redis уже входит в Compose и подключён через `REDIS_URL
 
 ### Временное резервирование
 
-`POST /api/v1/events/{id}/reservations` создаёт эксклюзивный резерв мероприятия на 15 минут. Ответ содержит `reservation_id` и `expires_at`. Redis `SET NX EX` сериализует попытки, а истечение срока удаляет ключ автоматически. `DELETE /api/v1/events/{id}/reservations?reservation_id=...` освобождает резерв владельца через Lua CAS. Оплата/создание заказа — `POST /api/v1/orders` с прежними `event_id`, `quantity` и дополнительно `reservation_id`; заказ и билеты по-прежнему создаются транзакцией PostgreSQL. Успешная транзакция удаляет ключ условно по владельцу и токену. Без резервирования прежний сценарий покупки остаётся доступен, если на мероприятие сейчас нет чужого активного резерва.
+`POST /api/v1/events/{id}/reservations` создаёт резерв конкретного пользователя на 15 минут. Hash `poster:stock:event:{id}` хранит доступный остаток; String `poster:reservation:event:{id}:user:{user_id}` содержит токен и TTL. Lua-скрипт проверяет резерв и остаток, затем списывает один билет и устанавливает блокировку атомарно. `DELETE /api/v1/events/{id}/reservations?reservation_id=...` освобождает резерв только при совпадении пользователя и токена, восстанавливая Hash остатка. Заказ и билеты по-прежнему подтверждаются транзакцией PostgreSQL.
 
 Резервирование здесь эксклюзивно на мероприятие, так как текущая модель билетов не содержит номера конкретного места: заказ выбирает количество и списывает вместимость площадки. Поэтому резервируется право на одну покупку мероприятия, а `quantity` при оплате может быть от 1 до 5. Существующая блокировка строки события и проверка вместимости в PostgreSQL остаются защитой от перепродажи.
 
@@ -19,10 +21,11 @@ Redis уже входит в Compose и подключён через `REDIS_URL
 | Сценарий | Ключ | Структура данных | TTL | Источник восстановления |
 |---|---|---|---|---|
 | Карточка мероприятия | `poster:cache:event:v1:{event_id}` | String, JSON объекта event | 60 секунд | PostgreSQL; кэш заполняется при следующем запросе |
-| Резерв билета мероприятия | `poster:reservation:event:{event_id}` | String `{user_id}:{random_token}` | 15 минут | Не восстанавливается: истечение освобождает резерв; подтверждённый заказ восстанавливается из PostgreSQL |
+| Остаток билетов | `poster:stock:event:{event_id}` | Hash, поле `available` | Без TTL | При первом резерве инициализируется из доступного остатка PostgreSQL |
+| Резерв пользователя | `poster:reservation:event:{event_id}:user:{user_id}` | String `{user_id}:{random_token}` | 15 минут | Redis удаляет резерв по TTL; подтверждённый заказ хранится в PostgreSQL |
 | Просмотры (существующий рейтинг) | `poster:rank:event-views:YYYY-MM-DD` | Sorted Set, score — число просмотров, member — event_id | До 3 дней от начала UTC-дня | Метрика временная, может начать накапливаться заново |
 
-Резерв — один короткоживущий ключ на мероприятие, чтобы `SET NX` был атомарной точкой конкуренции. Токен случайный, а Lua удаляет ключ только при полном совпадении владельца и токена.
+Токен случайный; Lua удаляет ключ и возвращает остаток только при полном совпадении владельца и токена. Истечение ключа резерва удаляет блокировку, но Redis самостоятельно не возвращает билет в Hash; после истечения без явного DELETE остаток может занижаться. Для длительной эксплуатации нужен механизм reconciliation/компенсации по TTL.
 
 ## Оценка объёма
 
@@ -44,9 +47,16 @@ Redis уже входит в Compose и подключён через `REDIS_URL
 - Вызовы покупки должны включать `reservation_id`, если для мероприятия существует активный резерв.
 
 ```sh
-docker compose up -d redis
-docker compose exec redis redis-cli PING
-redis-cli -u "$REDIS_URL" TTL poster:reservation:event:42
+make redis-up
+docker compose exec redis sh -c 'redis-cli --user "$REDIS_ADMIN_USER" -a "$REDIS_ADMIN_PASSWORD" --no-auth-warning PING'
+docker compose exec redis-replica sh -c 'redis-cli --user "$REDIS_ADMIN_USER" -a "$REDIS_ADMIN_PASSWORD" --no-auth-warning INFO replication'
+docker compose exec redis-sentinel-1 sh -c 'redis-cli --user "$REDIS_SENTINEL_CLIENT_USER" -a "$REDIS_SENTINEL_CLIENT_PASSWORD" --no-auth-warning -p 26379 SENTINEL master poster-master'
+make test-redis-restart
+make redis-replication-test
 ```
 
-Для API задайте `REDIS_URL` (по умолчанию `redis://localhost:6379/0`). В Compose внешний порт задаётся `REDIS_PORT`; пароль/адрес не зашиты в приложение. Проверка API: создать резерв POST `/api/v1/events/{id}/reservations`, повторить от другого пользователя (ожидается конфликт), затем оплатить через POST `/api/v1/orders` с выданным `reservation_id` либо освободить DELETE. Для просмотра кэша: дважды вызвать GET `/api/v1/events/{id}`, затем PATCH карточку организатором и проверить, что следующий GET отражает обновление.
+Compose передаёт API адреса `redis-sentinel-1:26379`, `redis-sentinel-2:26379`, `redis-sentinel-3:26379` и имя master `poster-master`. Redis Sentinel client auth (`REDIS_SENTINEL_CLIENT_USER/PASSWORD`) отличается от Redis data-node credentials (`REDIS_USER/PASSWORD`). Если задан `REDIS_URL`, приложение использует прямое подключение вместо Sentinel — этот режим предназначен для локального/внешнего Redis без Sentinel.
+
+`make redis-replication-test` подтверждает запись через `WAIT 1`, временно приостанавливает ответы текущего master, ждёт автоматического повышения, проверяет новый адрес в Sentinel и выполняет HTTP-запросы к запущенному API. Затем старый узел возобновляется и должен присоединиться как replica. Проверка оставляет API запущенным. Если локальная база не готова для API, `SKIP_API=1 make redis-replication-test` проверяет Redis-кластер отдельно. Во время ручной проверки старый master можно восстановить командой `docker compose unpause redis redis-replica`.
+
+Проверка резервирования API остаётся прежней: создать резерв POST `/api/v1/events/{id}/reservations`, повторить от другого пользователя (ожидается конфликт), затем оплатить через POST `/api/v1/orders` с выданным `reservation_id` либо освободить DELETE. Для просмотра кэша: дважды вызвать GET `/api/v1/events/{id}`, затем PATCH карточку организатором и проверить, что следующий GET отражает обновление.

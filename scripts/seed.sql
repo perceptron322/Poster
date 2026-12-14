@@ -42,4 +42,14 @@ SELECT setval(pg_get_serial_sequence('users',     'user_id'),     (SELECT MAX(us
 SELECT setval(pg_get_serial_sequence('locations', 'location_id'), (SELECT MAX(location_id) FROM locations));
 SELECT setval(pg_get_serial_sequence('events',    'event_id'),    (SELECT MAX(event_id)    FROM events));
 
+
+UPDATE events
+SET cover = CASE type
+  WHEN 'concert'  THEN 'https://avatars.mds.yandex.net/i?id=89f95ad1232e1031441de64a13a9031e_l-5381901-images-thumbs&n=13'
+  WHEN 'lecture'  THEN 'https://avatars.mds.yandex.net/i?id=bf4e4e44482b29712a4f60e5e34ac22111285d42-9705232-images-thumbs&n=13'
+  WHEN 'theatre'  THEN 'https://avatars.mds.yandex.net/i?id=9648b2b532bd2d9432bee68204d41651_l-5326992-images-thumbs&n=13'
+  WHEN 'festival' THEN 'https://avatars.mds.yandex.net/i?id=e71df400053676c4825ca9a25f047267_l-4320611-images-thumbs&n=13'
+  ELSE                 'https://avatars.mds.yandex.net/i?id=8d0924640f09c6489e8157fa0fe5ac1d_l-5026366-images-thumbs&n=13'
+END;
+
 COMMIT;

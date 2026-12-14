@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -60,43 +61,97 @@ func (s *server) catalog(r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	q := r.URL.Query()
 	kind := q.Get("type")
 	if kind != "" && !eventType(kind) {
 		return nil, invalid("Неизвестный тип мероприятия")
 	}
-	// Bind only supplied filters, so PostgreSQL can use the date index for a calendar range.
+
 	where := upcoming
 	args := []any{}
 	add := func(expr string, value any) {
 		args = append(args, value)
 		where += " AND " + fmt.Sprintf(expr, len(args))
 	}
+
+	// 1. Поиск по названию
 	if name := q.Get("q"); name != "" {
 		add("strpos(lower(e.title),lower($%d))>0", name)
 	}
+
+	// 2. Тип мероприятия
 	if kind != "" {
 		add("e.type=$%d", kind)
 	}
+
+	// 3. Даты
 	if from != nil {
 		add("e.datetime >= $%d", *from)
 	}
 	if to != nil {
 		add("e.datetime < $%d", *to)
 	}
-	return s.listEvents(r, where, args)
+
+	// 4. Фильтр по цене (минимум)
+	if priceMinStr := q.Get("price_min"); priceMinStr != "" {
+		if priceMin, err := strconv.ParseFloat(priceMinStr, 64); err == nil {
+			add("e.ticket_price::numeric >= $%d", priceMin)
+		}
+	}
+
+	// 5. Фильтр по цене (максимум)
+	if priceMaxStr := q.Get("price_max"); priceMaxStr != "" {
+		if priceMax, err := strconv.ParseFloat(priceMaxStr, 64); err == nil {
+			add("e.ticket_price::numeric <= $%d", priceMax)
+		}
+	}
+
+	// 6. Фильтр по локации
+	if locStr := q.Get("location_id"); locStr != "" {
+		if locID, err := strconv.Atoi(locStr); err == nil && locID > 0 {
+			add("e.location_id = $%d", locID)
+		}
+	}
+
+	// 7. Сортировка
+	orderBy := "e.datetime ASC, e.event_id ASC" // по умолчанию
+	sortBy := q.Get("sort_by")
+	sortOrder := q.Get("sort_order")
+
+	if sortOrder != "asc" && sortOrder != "desc" {
+		sortOrder = "asc"
+	}
+
+	switch sortBy {
+	case "price":
+		orderBy = fmt.Sprintf("e.ticket_price::numeric %s, e.datetime ASC", sortOrder)
+	case "popularity":
+		// Сортировка по количеству проданных билетов (убывание)
+		orderBy = fmt.Sprintf("(SELECT count(*) FROM orders o JOIN tickets t USING(order_id) WHERE o.event_id=e.event_id AND t.status IN ('valid','used')) %s, e.datetime ASC", sortOrder)
+	case "date":
+		fallthrough
+	default:
+		orderBy = fmt.Sprintf("e.datetime %s, e.event_id ASC", sortOrder)
+	}
+
+	return s.listEvents(r, where, args, orderBy)
 }
 
 func (s *server) myEvents(r request) (any, error) {
-	return s.listEvents(r, "e.user_id=$1", []any{r.user.ID})
+	// Добавляем сортировку по дате убывания для кабинета организатора
+	return s.listEvents(r, "e.user_id=$1", []any{r.user.ID}, "e.datetime DESC, e.event_id DESC")
 }
 
-func (s *server) listEvents(r request, where string, args []any) (any, error) {
+func (s *server) listEvents(r request, where string, args []any, orderBy string) (any, error) {
 	limit, offset, err := pagination(r)
 	if err != nil {
 		return nil, err
 	}
-	sql := eventSelect + " WHERE " + where + fmt.Sprintf(" ORDER BY e.datetime,e.event_id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+
+	// Добавляем orderBy в SQL-запрос
+	sql := eventSelect + " WHERE " + where + fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", orderBy, len(args)+1, len(args)+2)
+
 	rows, err := s.db.QueryContext(r.Context(), sql, append(args, limit, offset)...)
 	if err != nil {
 		return nil, err

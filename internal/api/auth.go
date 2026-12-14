@@ -109,14 +109,19 @@ func (s *server) register(r request) (any, error) {
 		if err != nil {
 			return u, err
 		}
+
 		_, err = tx.ExecContext(r.Context(), "INSERT INTO user_credentials(user_id,password_salt,password_hash) VALUES ($1,$2,$3)", u.ID, salt, hash)
 		if err != nil {
 			return u, err
 		}
+
 		token, err = newSession(r.Context(), tx, u.ID)
+
 		return u, err
 	})
+
 	if err == nil {
+		s.emailBloom.Add(strings.ToLower(strings.TrimSpace(in.Email)))
 		s.cookie(r, token, sessionSeconds)
 	}
 	return u, err

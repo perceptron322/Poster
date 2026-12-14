@@ -54,3 +54,8 @@ PostgreSQL хранит основные поля карточки, справо
 | Покупатель и организатор | `POST /orders`, `GET /me/orders`, `GET /me/orders/{id}`, `POST /me/orders/{id}/refunds`, `POST /events/{id}/reservations`, `DELETE /events/{id}/reservations` |
 | Организатор | `GET /me/events`, `POST /events`, `PATCH /events/{id}`, `POST /events/{id}/cancel` |
 | Контент | `GET /performers`, `GET /events/{id}/page`, `PUT /events/{id}/page`, `GET /events/{id}/reviews`, `POST /events/{id}/reviews` |
+
+
+## Спринт 8: владение данными и эксплуатация
+
+[Итоговая схема владения данными](data-ownership.md), [каталог будущих бизнес-событий](business-events.md), [демонстрация и сценарии отказов](runbooks/sprint-08-demo.md), [проверка защиты от stampede](performance/stampede.md).

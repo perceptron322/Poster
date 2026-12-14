@@ -65,7 +65,7 @@ func (e eventInput) validate(create bool) error {
 	return nil
 }
 
-func reserve(ctx context.Context, tx *sql.Tx, id int) error {
+func reserveDB(ctx context.Context, tx *sql.Tx, id int) error {
 	result, err := tx.ExecContext(ctx, `INSERT INTO location_bookings(event_id,location_id,start_time,end_time)
 		SELECT event_id,location_id,datetime,datetime+duration FROM events
 		WHERE event_id=$1 AND datetime>clock_timestamp()
@@ -88,7 +88,25 @@ func (s *server) createEvent(r request) (any, error) {
 	if err := e.validate(true); err != nil {
 		return nil, err
 	}
-	return transaction(r.Context(), s.db, func(tx *sql.Tx) (event, error) {
+
+	// 🔥 Проверка уникальности названия через фильтр Блума
+	normalized := strings.ToLower(strings.TrimSpace(*e.Title))
+
+	if s.titleBloom.Test(normalized) {
+		// Возможно ложное срабатывание — уточняем в БД
+		var exists bool
+		err := s.db.QueryRowContext(r.Context(),
+			"SELECT EXISTS(SELECT 1 FROM events WHERE lower(title)=$1 AND status <> 'cancelled')",
+			normalized).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, conflict("Мероприятие с таким названием уже существует")
+		}
+	}
+
+	created, err := transaction(r.Context(), s.db, func(tx *sql.Tx) (event, error) {
 		var id int
 		err := tx.QueryRowContext(r.Context(), `INSERT INTO events(title,description,cover,datetime,duration,type,ticket_price,location_id,user_id)
 			VALUES($1,$2,$3,$4,$5::integer*interval '1 minute',$6,$7,$8,$9) RETURNING event_id`,
@@ -96,15 +114,21 @@ func (s *server) createEvent(r request) (any, error) {
 		if err != nil {
 			return event{}, err
 		}
-		if err := reserve(r.Context(), tx, id); err != nil {
+		if err := reserveDB(r.Context(), tx, id); err != nil {
 			return event{}, err
 		}
 		return getEvent(r.Context(), tx, id)
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Добавляем в фильтр только после успешного коммита
+	s.titleBloom.Add(normalized)
+
+	return created, nil
 }
 
-// Every writer of an event, its orders or tickets takes the event lock first.
-// In READ COMMITTED the next statement then sees the preceding writer's commit.
 type lockedEvent struct {
 	owner  int
 	starts time.Time
@@ -171,15 +195,17 @@ func (s *server) editEvent(r request) (any, error) {
 			return event{}, err
 		}
 		if move {
-			if err := reserve(ctx, tx, r.id); err != nil {
+			if err := reserveDB(ctx, tx, r.id); err != nil {
 				return event{}, err
 			}
 		}
+
 		return getEvent(ctx, tx, r.id)
 	})
 	if err == nil {
 		s.invalidateEventCache(r.Context(), r.id)
 		s.invalidateTicketReservation(r.Context(), r.id)
+		s.syncEventStock(r.Context(), r.id, updated.Available)
 		s.syncSnapshot(r.Context(), r.id)
 	}
 	return updated, err
@@ -200,11 +226,13 @@ func (s *server) cancelEvent(r request) (any, error) {
 				return event{}, err
 			}
 		}
+
 		return getEvent(r.Context(), tx, r.id)
 	})
 	if err == nil {
 		s.invalidateEventCache(r.Context(), r.id)
 		s.invalidateTicketReservation(r.Context(), r.id)
+		s.syncEventStock(r.Context(), r.id, updated.Available)
 		s.syncSnapshot(r.Context(), r.id)
 	}
 	return updated, err
