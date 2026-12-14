@@ -174,13 +174,14 @@ func (s *server) editEvent(r request) (any, error) {
 			}
 		}
 
-		// Инвалидация кэша при успешном обновлении
-		s.invalidateEventCache(ctx, r.id)
-		s.invalidateTicketReservation(ctx, r.id)
-		s.syncSnapshot(ctx, r.id)
-
 		return getEvent(ctx, tx, r.id)
 	})
+	if err == nil {
+		s.invalidateEventCache(r.Context(), r.id)
+		s.invalidateTicketReservation(r.Context(), r.id)
+		s.syncEventStock(r.Context(), r.id, updated.Available)
+		s.syncSnapshot(r.Context(), r.id)
+	}
 	return updated, err
 }
 
@@ -200,12 +201,13 @@ func (s *server) cancelEvent(r request) (any, error) {
 			}
 		}
 
-		// Инвалидация кэша при успешной отмене
-		s.invalidateEventCache(r.Context(), r.id)
-		s.invalidateTicketReservation(r.Context(), r.id)
-		s.syncSnapshot(r.Context(), r.id)
-
 		return getEvent(r.Context(), tx, r.id)
 	})
+	if err == nil {
+		s.invalidateEventCache(r.Context(), r.id)
+		s.invalidateTicketReservation(r.Context(), r.id)
+		s.syncEventStock(r.Context(), r.id, updated.Available)
+		s.syncSnapshot(r.Context(), r.id)
+	}
 	return updated, err
 }

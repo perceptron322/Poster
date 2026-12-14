@@ -90,26 +90,61 @@ services:
       interval: 5s
       retries: 10
   redis:
-    image: redis:7.2-alpine
+    image: redis:7.4-alpine
     container_name: poster-redis
-    command: redis-server /usr/local/etc/redis/redis.conf
+    entrypoint: ["/bin/sh", "/usr/local/bin/redis-start.sh"]
+    command: ["master"]
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     environment:
-      REDIS_PASSWORD: PosterSecurePass2026
+      REDIS_USER: ${REDIS_USER:-poster_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      REDIS_ADMIN_USER: ${REDIS_ADMIN_USER:-poster_admin}
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?Set REDIS_ADMIN_PASSWORD in .env}
+      REDIS_REPLICATION_USER: ${REDIS_REPLICATION_USER:-poster_replication}
+      REDIS_REPLICATION_PASSWORD: ${REDIS_REPLICATION_PASSWORD:?Set REDIS_REPLICATION_PASSWORD in .env}
     volumes:
       - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
-      - redis_data:/data
+      - ./scripts/redis/redis-start.sh:/usr/local/bin/redis-start.sh:ro
+      - redisdata:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --user poster_app -a PosterSecurePass2026 --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG && redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning INFO replication | grep -q '^role:master'"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
+  redis-replica:
+    image: redis:7.4-alpine
+    container_name: poster-redis-replica
+    entrypoint: ["/bin/sh", "/usr/local/bin/redis-start.sh"]
+    command: ["replica"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "${REDIS_REPLICA_PORT:-6380}:6379"
+    environment:
+      REDIS_USER: ${REDIS_USER:-poster_app}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      REDIS_ADMIN_USER: ${REDIS_ADMIN_USER:-poster_admin}
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?Set REDIS_ADMIN_PASSWORD in .env}
+      REDIS_REPLICATION_USER: ${REDIS_REPLICATION_USER:-poster_replication}
+      REDIS_REPLICATION_PASSWORD: ${REDIS_REPLICATION_PASSWORD:?Set REDIS_REPLICATION_PASSWORD in .env}
+    volumes:
+      - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./scripts/redis/redis-start.sh:/usr/local/bin/redis-start.sh:ro
+      - redisreplicadata:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG && redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning INFO replication | grep -q 'master_link_status:up'"]
+      interval: 5s
+      retries: 20
+      timeout: 3s
 
 volumes:
   pgdata:
   replicadata:
   mongodata:
-  redis_data:
+  redisdata:
+  redisreplicadata:

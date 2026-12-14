@@ -72,6 +72,22 @@ func init() {
 	releaseLua = redis.NewScript(releaseScriptBody)
 }
 
+// cacheGet prefers the primary for the freshest cache entry and retries reads
+// against the replica when the primary is unavailable. Redis replicas are
+// read-only; all mutations continue to use cache.
+func (s *server) cacheGet(ctx context.Context, key string) ([]byte, error) {
+	body, err := s.cache.Get(ctx, key).Bytes()
+	if err == nil || errors.Is(err, redis.Nil) {
+		return body, err
+	}
+	if s.cacheReplica != nil {
+		if replicaBody, replicaErr := s.cacheReplica.Get(ctx, key).Bytes(); replicaErr == nil || errors.Is(replicaErr, redis.Nil) {
+			return replicaBody, replicaErr
+		}
+	}
+	return nil, err
+}
+
 // =============================================================================
 // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ КЛЮЧЕЙ REDIS
 // =============================================================================
@@ -86,6 +102,12 @@ func ticketReservationKey(eventID, userID int) string {
 
 func eventStockKey(id int) string {
 	return fmt.Sprintf("poster:stock:event:%d", id)
+}
+
+func (s *server) syncEventStock(ctx context.Context, id, available int) {
+	if err := s.cache.HSet(ctx, eventStockKey(id), "available", available).Err(); err != nil {
+		log.Printf("Redis: не удалось синхронизировать остаток мероприятия %d: %v", id, err)
+	}
 }
 
 func viewsKey(now time.Time) string {
@@ -110,6 +132,9 @@ func (s *server) reserveTicket(r request) (any, error) {
 	}
 	if e.Available < 1 {
 		return nil, conflict("Продажа закрыта или нет доступных билетов")
+	}
+	if err := s.cache.HSetNX(ctx, eventStockKey(r.id), "available", e.Available).Err(); err != nil {
+		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
 
 	var raw [24]byte
@@ -202,8 +227,7 @@ func (s *server) invalidateTicketReservation(ctx context.Context, id int) {
 func (s *server) cachedPublicEvent(r request) (any, error) {
 	ctx := r.Context()
 	var e event
-
-	body, err := s.cache.Get(ctx, eventCacheKey(r.id)).Bytes()
+	body, err := s.cacheGet(ctx, eventCacheKey(r.id))
 	if err == nil {
 		if err := json.Unmarshal(body, &e); err == nil {
 			s.recordEventView(ctx, e.ID)
@@ -262,6 +286,12 @@ func (s *server) popularEvents(r request) (any, error) {
 	}
 
 	values, err := s.cache.ZRevRangeWithScores(r.Context(), viewsKey(time.Now()), int64(offset), int64(offset+limit-1)).Result()
+	if err != nil && s.cacheReplica != nil {
+		values, err = s.cacheReplica.ZRevRangeWithScores(r.Context(), viewsKey(time.Now()), int64(offset), int64(offset+limit-1)).Result()
+	}
+	if err != nil && s.cacheReplica != nil {
+		values, err = s.cacheReplica.ZRevRangeWithScores(r.Context(), viewsKey(time.Now()), int64(offset), int64(offset+limit-1)).Result()
+	}
 	if err != nil {
 		return nil, &problem{503, "unavailable", "Redis недоступен"}
 	}
@@ -294,7 +324,7 @@ func (s *server) cachedEventReport(r request) (any, error) {
 	ctx := r.Context()
 	started := time.Now()
 
-	body, err := s.cache.Get(ctx, eventReportCacheKey).Bytes()
+	body, err := s.cacheGet(ctx, eventReportCacheKey)
 	if err == nil {
 		var report eventReport
 		if json.Unmarshal(body, &report) == nil {

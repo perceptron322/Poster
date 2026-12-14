@@ -158,6 +158,45 @@ paths:
         '413': {$ref: '#/components/responses/Error413'}
         '415': {$ref: '#/components/responses/Error415'}
         default: {$ref: '#/components/responses/Unexpected'}
+  /api/v1/events/popular:
+    get:
+      tags: [Каталог]
+      operationId: popularEvents
+      summary: Получить рейтинг просмотров за текущий UTC-день
+      description: Данные хранятся в Redis; при недоступности master API читает рейтинг с Redis replica.
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Offset'}
+      responses:
+        '200':
+          description: Рейтинг отсортирован по убыванию просмотров.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [event_id, views]
+                  properties:
+                    event_id: {$ref: '#/components/schemas/ID'}
+                    views: {type: integer, format: int64, minimum: 0}
+        '400': {$ref: '#/components/responses/Error400'}
+        '503': {$ref: '#/components/responses/Error503'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /api/v1/reports/events:
+    get:
+      tags: [Каталог]
+      operationId: eventReport
+      summary: Получить сводный отчёт по мероприятиям
+      description: Отчёт берётся из MongoDB и кэшируется в Redis на 10 минут; при отказе master используется replica.
+      responses:
+        '200':
+          description: Сводка по типам, оценкам и самым высоко оценённым мероприятиям.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventReport'}
+        '503': {$ref: '#/components/responses/Error503'}
+        default: {$ref: '#/components/responses/Unexpected'}
   /api/v1/events/{id}:
     get:
       tags: [Каталог]
@@ -703,11 +742,23 @@ components:
       properties:
         code: {type: string, example: booking_conflict}
         message: {type: string, example: Площадка занята в выбранное время}
+      example:
+        code: invalid_request
+        message: Проверьте название мероприятия
     Ready:
       type: object
       required: [status]
       properties:
         status: {type: string, enum: [ok]}
+    EventReport:
+      type: object
+      required: [by_type, by_rating_bucket, top_rated_events, refreshed_at, source_collection]
+      properties:
+        by_type: {type: array, items: {type: object, additionalProperties: true}}
+        by_rating_bucket: {type: array, items: {type: object, additionalProperties: true}}
+        top_rated_events: {type: array, items: {type: object, additionalProperties: true}}
+        refreshed_at: {type: string, format: date-time}
+        source_collection: {type: string, example: events}
     Registration:
       type: object
       additionalProperties: false

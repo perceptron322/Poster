@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -27,6 +29,7 @@ type server struct {
 	db           *sql.DB
 	content      *mongo.Database
 	cache        *redis.Client
+	cacheReplica *redis.Client
 	secureCookie bool
 }
 
@@ -39,8 +42,11 @@ type request struct {
 
 type handler func(request) (any, error)
 
-func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie bool) http.Handler {
+func New(db *sql.DB, content *mongo.Database, cache *redis.Client, secureCookie bool, replicas ...*redis.Client) http.Handler {
 	s := server{db: db, content: content, cache: cache, secureCookie: secureCookie}
+	if len(replicas) > 0 {
+		s.cacheReplica = replicas[0]
+	}
 	mux := http.NewServeMux()
 	docs.Register(mux)
 	route := func(pattern, role string, status int, fn handler) {
@@ -123,6 +129,14 @@ func (e *problem) Error() string { return e.Message }
 func invalid(msg string) error   { return &problem{400, "invalid_request", msg} }
 func conflict(msg string) error  { return &problem{409, "conflict", msg} }
 
+func storeUnavailable(err error) bool {
+	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var networkErr net.Error
+	return errors.As(err, &networkErr)
+}
+
 var (
 	unauthorized = &problem{401, "unauthorized", "Требуется вход в систему"}
 	forbidden    = &problem{403, "forbidden", "Недостаточно прав"}
@@ -144,6 +158,8 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, &p):
 	case errors.Is(err, sql.ErrNoRows):
 		p = missing
+	case storeUnavailable(err):
+		p = &problem{503, "unavailable", "Хранилище временно недоступно"}
 	case errors.As(err, &pg):
 		switch pg.Code {
 		case "23P01":
@@ -155,13 +171,14 @@ func writeError(w http.ResponseWriter, err error) {
 		case "22021", "22008", "22003", "23514", "22001":
 			p = &problem{400, "invalid_request", "Недопустимое значение поля"}
 		}
+	default:
 	}
 	if p == nil {
 		// SQL diagnostics can contain request data. Log the type and SQLSTATE only.
 		if pg != nil {
 			log.Printf("Ошибка БД: SQLSTATE %s", pg.Code)
 		} else {
-			log.Printf("🚨 Внутренняя ошибка MongoDB: %v", err)
+			log.Printf("Внутренняя ошибка: %T", err)
 		}
 		p = &problem{500, "internal_error", "Внутренняя ошибка сервера"}
 	}
@@ -270,7 +287,7 @@ func (s *server) ready(r request) (any, error) {
 		return nil, &problem{503, "unavailable", "PostgreSQL недоступен"}
 	}
 	if err := s.content.Client().Ping(ctx, nil); err != nil {
-		log.Printf("🚨 РЕАЛЬНАЯ ОШИБКА MONGODB: %v", err)
+		log.Printf("MongoDB readiness check failed: %T", err)
 		return nil, mongoUnavailable
 	}
 	if err := s.cache.Ping(ctx).Err(); err != nil {

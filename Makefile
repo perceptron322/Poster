@@ -1,4 +1,4 @@
-.PHONY: help setup env db-up db-down db-logs db-shell migrate migrate-down migrate-create migrate-version reset run build
+.PHONY: help setup env db-up db-down db-logs db-shell migrate migrate-down migrate-create migrate-version reset run build seed-demo mongo-rs-init redis-up redis-down redis-replication-test
 
 -include .env
 export
@@ -37,6 +37,7 @@ help:
 	@echo "  make db-logs          — логи контейнера БД"
 	@echo "  make db-shell         — psql внутри контейнера"
 	@echo "  make migrate          — применить все миграции"
+	@echo "  make seed-demo        — очистить таблицы и загрузить воспроизводимые демо-данные (seed=42)"
 	@echo "  make migrate-create   — создать миграцию (name=...)"
 	@echo "  make migrate-version  — текущая версия схемы"
 	@echo "  make reset            — сбросить БД и накатить миграции заново"
@@ -52,6 +53,7 @@ help:
 	@echo "  make mongo-up         — всё сразу: PG + MongoDB, seed из PG, запросы и проверки"
 	@echo "  make mongo-shell      — mongosh внутри контейнера"
 	@echo "  make mongo-schema     — коллекции, валидаторы \$$jsonSchema, индексы"
+	@echo "  make mongo-rs-init    — инициализировать одноузловой MongoDB Replica Set"
 	@echo "  make mongo-migrate    — миграция event_pages V1 -> V2"
 	@echo "  make mongo-migrate-performers-reviews — добавить schemaVersion для performers и reviews"
 	@echo "  make mongo-verify     — проверка версий всех трёх коллекций"
@@ -59,6 +61,8 @@ help:
 	@echo "  make mongo-queries    — демо-запросы scripts/mongo/queries/"
 	@echo "  make mongo-check      — проверки модели и сверка PostgreSQL ↔ MongoDB"
 	@echo "  make mongo-start      — только поднять контейнер MongoDB"
+	@echo "  make redis-up         — поднять Redis master и replica"
+	@echo "  make redis-replication-test — проверить репликацию и чтение после остановки master"
 	@echo "  make report-refresh   — пересчитать материализованный отчёт MongoDB"
 	@echo "  make report-rebuild   — полностью перестроить материализованный отчёт"
 	@echo ""
@@ -89,13 +93,22 @@ setup: env
 	@if command -v pre-commit >/dev/null; then pre-commit install; \
 	else echo "pre-commit не установлен: pip install pre-commit && pre-commit install"; fi
 	@command -v migrate >/dev/null || { echo "нужен golang-migrate: https://github.com/golang-migrate/migrate"; exit 1; }
-	$(MAKE) db-up
+	docker compose up -d --wait db mongo redis redis-replica
+	$(MAKE) mongo-rs-init
 	$(MAKE) migrate
-	$(MAKE) mongo-start
 	$(MAKE) mongo-schema
 
 db-up:
 	docker compose up -d --wait db
+
+redis-up:
+	docker compose up -d --wait redis redis-replica
+
+redis-down:
+	docker compose stop redis redis-replica
+
+redis-replication-test:
+	@sh scripts/redis/replication-test.sh
 
 db-down:
 	docker compose down
@@ -118,6 +131,10 @@ create-roles:
 
 migrate: check-env
 	@migrate -path migrations -database "$$POSTER_MIGRATION_URL" up
+
+seed-demo: check-env db-up migrate
+	$(MAKE) seed-clean
+	go run ./scripts/seed/generate.go -config scripts/seed/config.json
 
 migrate-create:
 	@if [ -z "$(name)" ]; then echo "Использование: make migrate-create name=create_users"; exit 1; fi
@@ -298,6 +315,9 @@ MONGOSH = docker compose exec -T mongo sh -c '\
 mongo-start:
 	docker compose up -d --wait mongo
 
+mongo-rs-init:
+	$(MONGOSH) /scripts/mongo/init-replica.js
+
 mongo-shell:
 	docker compose exec mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" \
 	  -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$$MONGO_INITDB_DATABASE"'
@@ -333,7 +353,7 @@ mongo-check:
 	if sh scripts/mongo/cross_check.sh; then echo "  ✅ OK"; else echo "  ❌ ПРОВАЛ"; fail=1; fi; \
 	exit $$fail
 
-mongo-up: db-up mongo-start migrate-if-empty mongo-seed mongo-queries mongo-check
+mongo-up: db-up mongo-start mongo-rs-init migrate-if-empty mongo-seed mongo-queries mongo-check
 	@echo "✅ Готово: PostgreSQL и MongoDB подняты, документы сгенерированы из PG, запросы и проверки прогнаны."
 
 run-bulk: export MONGO_URI ?= mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin
@@ -364,32 +384,11 @@ report:seed-gen mongo-seed
 report-refresh:
 	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
 
-
 report-rebuild:
 	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
 
 connect:
-	@docker exec -it poster-mongo mongosh -u poster -p "change_me_mongo " --authenticationDatabase admin poster_content
-
-# Запуск API с поддержкой транзакций (Replica Set + правильный authSource)
-run-rs: env
-	@echo "🚀 Запуск API с поддержкой Replica Set и правильным MONGO_URI..."
-	@MONGO_URI="mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/$(MONGO_DB)?authSource=admin" go run ./cmd/api
-.PHONY: mongo-sharding-failover
-mongo-sharding-failover:
-	@bash scripts/mongo/sharding/failover.sh
-
-report:seed-gen mongo-seed
-	docker compose exec -T mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin poster_content --file /scripts/mongo/queries/07_report_lookup_unwind.js --file /scripts/mongo/queries/08_report_facet_bucket.js'
-
-report-refresh:
-	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
-
-report-rebuild:
-	$(MONGOSH) /scripts/mongo/queries/09_materialized_event_report.js
-
-connect:
-	@docker exec -it poster-mongo mongosh -u poster -p "change_me_mongo" --authenticationDatabase admin poster_content
+	@docker compose exec mongo sh -c 'mongosh -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$$MONGO_INITDB_DATABASE"'
 
 # Запуск API с поддержкой транзакций (Replica Set + правильный authSource)
 run-rs: env
