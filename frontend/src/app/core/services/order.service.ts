@@ -7,6 +7,7 @@ export interface Order {
   id: number;
   event_id: number;
   event_title: string;
+  event_starts_at: string;
   created_at: string;
   status: 'pending' | 'paid' | 'refunded' | 'cancelled';
   total_price: string;

@@ -1,4 +1,5 @@
 services:
+  # === ВАШЕ GO-ПРИЛОЖЕНИЕ (Добавьте или проверьте это имя) ===
   db:
     image: postgres:16
     container_name: poster-db
@@ -64,7 +65,6 @@ services:
   mongo:
     image: mongo:7.0
     container_name: poster-mongo
-    # Генерируем keyfile при первом запуске, если его нет, и передаём его в mongod
     entrypoint: 
       - bash
       - -c
@@ -89,6 +89,7 @@ services:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       retries: 10
+
   redis:
     image: redis:7.2-alpine
     container_name: poster-redis
@@ -107,9 +108,79 @@ services:
       timeout: 3s
       retries: 5
 
+  # --- ЭКСПОРТЕРЫ ---
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: poster-postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-poster}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-poster}?sslmode=require"
+    ports:
+      - "9187:9187"
+    depends_on:
+      db:
+        condition: service_healthy
+
+
+  mongodb_exporter:
+       image: percona/mongodb_exporter:0.40.0
+       container_name: poster-mongo-exporter
+       environment:
+         MONGODB_URI: "mongodb://${MONGO_USER:-poster}:${MONGO_PASSWORD}@mongo:27017/?authSource=admin"
+       command: ["--collect-all", "--compatible-mode"] # <--- ИСПРАВЛЕНО: дефис вместо точки!
+       ports:
+         - "9216:9216"
+       depends_on:
+         mongo:
+           condition: service_healthy
+
+  redis_exporter:
+       image: oliver006/redis_exporter:latest
+       container_name: poster-redis-exporter
+       environment:
+         # Используем пользователя poster_admin, у которого есть права +@all
+         REDIS_ADDR: "redis://poster_admin:PosterAdminPass2026@redis:6379"
+       ports:
+         - "9121:9121"
+       depends_on:
+         redis:
+           condition: service_healthy
+
+  # --- МОНИТОРИНГ ---
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: poster-prometheus
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9091:9090"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    depends_on:
+      - postgres_exporter
+      - mongodb_exporter
+      - redis_exporter
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # <--- ДОБАВЬТЕ ЭТУ СТРОКУ
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: poster-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
 
 volumes:
   pgdata:
   replicadata:
   mongodata:
   redis_data:
+  prometheus_data:
+  grafana_data:

@@ -22,16 +22,17 @@ type ticket struct {
 }
 
 type order struct {
-	ID         int       `json:"id"`
-	EventID    int       `json:"event_id"`
-	EventTitle string    `json:"event_title"`
-	CreatedAt  time.Time `json:"created_at"`
-	Status     string    `json:"status"`
-	Total      string    `json:"total_price"`
-	Tickets    []ticket  `json:"tickets"`
+	ID            int       `json:"id"`
+	EventID       int       `json:"event_id"`
+	EventTitle    string    `json:"event_title"`
+	EventStartsAt time.Time `json:"event_starts_at"`
+	CreatedAt     time.Time `json:"created_at"`
+	Status        string    `json:"status"`
+	Total         string    `json:"total_price"`
+	Tickets       []ticket  `json:"tickets"`
 }
 
-const orderSelect = `SELECT o.order_id,o.event_id,e.title,o.created_at,o.status,o.total_price,
+const orderSelect = `SELECT o.order_id, o.event_id, e.title, e.datetime as event_starts_at, o.created_at, o.status, o.total_price,
 	coalesce((SELECT json_agg(json_build_object('id',t.ticket_id,'status',t.status,'price',t.price::text) ORDER BY t.ticket_id)
 		FROM tickets t WHERE t.order_id=o.order_id),'[]'::json)
 	FROM orders o JOIN events e USING(event_id) WHERE o.user_id=$1 `
@@ -39,7 +40,7 @@ const orderSelect = `SELECT o.order_id,o.event_id,e.title,o.created_at,o.status,
 func scanOrder(row scanner) (order, error) {
 	var o order
 	var tickets []byte
-	err := row.Scan(&o.ID, &o.EventID, &o.EventTitle, &o.CreatedAt, &o.Status, &o.Total, &tickets)
+	err := row.Scan(&o.ID, &o.EventID, &o.EventTitle, &o.EventStartsAt, &o.CreatedAt, &o.Status, &o.Total, &tickets)
 	if err == nil {
 		err = json.Unmarshal(tickets, &o.Tickets)
 	}
@@ -182,13 +183,28 @@ func (s *server) refund(r request) (any, error) {
 		}
 		seen[id] = true
 	}
+
 	ctx := r.Context()
 	result, err := transaction(ctx, s.db, func(tx *sql.Tx) (order, error) {
 		var eventID int
-		err := tx.QueryRowContext(ctx, "SELECT event_id FROM orders WHERE order_id=$1 AND user_id=$2", r.id, r.user.ID).Scan(&eventID)
+		var eventStarts time.Time
+
+		// 🔥 ИЗМЕНЕНИЕ 1: Сразу получаем и event_id, и время начала мероприятия
+		err := tx.QueryRowContext(ctx, `
+			SELECT o.event_id, e.datetime 
+			FROM orders o JOIN events e ON o.event_id = e.event_id 
+			WHERE o.order_id = $1 AND o.user_id = $2`, r.id, r.user.ID).Scan(&eventID, &eventStarts)
+
 		if err != nil {
-			return order{}, err
+			return order{}, err // Заказ не найден или не принадлежит пользователю
 		}
+
+		// 🔥 ИЗМЕНЕНИЕ 2: Явная проверка времени. Если мероприятие уже началось или прошло — блокируем.
+		if !eventStarts.After(time.Now()) {
+			return order{}, conflict("Нельзя оформить возврат: мероприятие уже началось или прошло")
+		}
+
+		// Дальше идет ваш существующий код блокировки и обновления
 		e, err := lockEvent(ctx, tx, eventID)
 		if err != nil {
 			return order{}, err
@@ -196,12 +212,14 @@ func (s *server) refund(r request) (any, error) {
 		if err := e.active(); err != nil {
 			return order{}, err
 		}
+
 		res, err := tx.ExecContext(ctx, `UPDATE tickets t SET status='returned' FROM orders o
 			WHERE t.order_id=o.order_id AND o.order_id=$1 AND o.status='paid'
 			AND t.status='valid' AND t.ticket_id=ANY($2::int[])`, r.id, pq.Array(in.IDs))
 		if err != nil {
 			return order{}, err
 		}
+
 		n, err := res.RowsAffected()
 		if err != nil {
 			return order{}, err
@@ -209,6 +227,7 @@ func (s *server) refund(r request) (any, error) {
 		if int(n) != len(in.IDs) {
 			return order{}, conflict("Все выбранные билеты должны быть активными и принадлежать заказу")
 		}
+
 		_, err = tx.ExecContext(ctx, `UPDATE orders SET total_price=t.total,
 			status=CASE WHEN t.all_returned THEN 'refunded' ELSE status END
 			FROM (SELECT coalesce(sum(price) FILTER (WHERE status='valid'),0) AS total,
@@ -217,8 +236,10 @@ func (s *server) refund(r request) (any, error) {
 		if err != nil {
 			return order{}, err
 		}
+
 		return getOrder(ctx, tx, r.user.ID, r.id)
 	})
+
 	if err == nil {
 		s.invalidateEventCache(ctx, result.EventID)
 	}

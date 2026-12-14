@@ -66,7 +66,9 @@ import { OrderService, Order } from '../../../core/services/order.service';
                           <div class="ticket-info">
                             <span class="ticket-label">Пропуск</span>
                             <span class="ticket-number">#{{ ticket.id.toString().padStart(6, '0') }}</span>
-                            <span class="ticket-status-text">{{ getTicketStatusLabel(ticket.status) }}</span>
+                            <span class="ticket-status-text">
+                                {{ getTicketStatusLabel(ticket.status, order.event_starts_at) }}
+                            </span>
                           </div>
                         </div>
 
@@ -224,21 +226,44 @@ export class MyOrdersPage implements OnInit {
     }
 
     this.isProcessingRefund.set(true);
+    
     this.orderService.refundOrder(order.id, ticketIds).subscribe({
       next: (updatedOrder) => {
         this.isProcessingRefund.set(false);
         this.selectedTickets.set(new Set());
         this.expandedOrderId.set(null);
+        
+        // Обновляем заказ в списке
         this.orders.set(this.orders().map(o => o.id === updatedOrder.id ? updatedOrder : o));
-        this.alerts.open('Билеты успешно возвращены! 💸', { appearance: 'success' }).subscribe();
+        this.alerts.open('Билеты успешно возвращены! 💸', { appearance: 'success', label: 'Успех' }).subscribe();
       },
-      error: (err) => {
+      error: (err: any) => {
         this.isProcessingRefund.set(false);
-        const msg = err.error?.message || 'Не удалось оформить возврат. Возможно, мероприятие уже началось.';
-        this.alerts.open(msg, { appearance: 'error' }).subscribe();
+        
+        // 🔥 ГЛАВНОЕ ИСПРАВЛЕНИЕ: Мы больше не выводим огромный объект err в консоль.
+        // Консоль останется чистой.
+        
+        // Безопасно извлекаем только текст сообщения от Go-бэкенда
+        const backendMessage = err?.error?.message;
+        
+        let displayMessage = 'Не удалось оформить возврат. Попробуйте позже.';
+        
+        if (backendMessage) {
+          // Бэкенд вернул понятную причину (например, "мероприятие уже прошло")
+          displayMessage = backendMessage; 
+        } else if (err?.status === 0) {
+          displayMessage = 'Нет соединения с сервером. Проверьте интернет.';
+        }
+
+        // Показываем аккуратное уведомление Taiga UI в углу экрана
+        this.alerts.open(displayMessage, { 
+          appearance: 'error', 
+          label: 'Возврат отклонен' 
+        }).subscribe();
       }
     });
   }
+
 
   // 🔥 ФИШКА: Имитация скачивания
   downloadOrder(order: Order) {
@@ -251,8 +276,24 @@ export class MyOrdersPage implements OnInit {
     return map[status] || status;
   }
 
-  getTicketStatusLabel(status: string): string {
-    const map: Record<string, string> = { 'valid': '✅ Действителен', 'returned': '↩️ Возвращен', 'used': '✔️ Использован', 'cancelled': '❌ Отменен' };
-    return map[status] || status;
-  }
+    getTicketStatusLabel(ticketStatus: string, eventStartsAt?: string): string {
+        // Если билет действителен, но время события уже прошло
+        if (ticketStatus === 'valid' && eventStartsAt) {
+        const eventDate = new Date(eventStartsAt);
+        const now = new Date();
+        
+        if (eventDate < now) {
+            return '✔️ Событие завершено'; // Или 'Использован', по вашему желанию
+        }
+        }
+
+        const map: Record<string, string> = { 
+        'valid': '✅ Действителен', 
+        'returned': '↩️ Возвращен', 
+        'used': '✔️ Использован', 
+        'cancelled': '❌ Отменен' 
+        };
+        
+        return map[ticketStatus] || ticketStatus;
+    }
 }
