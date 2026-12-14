@@ -2,6 +2,7 @@ package config
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -46,5 +47,40 @@ func TestRedisURLExplicitValueOverridesEnvironment(t *testing.T) {
 	got := redisURL("REDIS_URL", "REDIS_HOST", "REDIS_PORT", "localhost", "6379", "REDIS_USER", "REDIS_PASSWORD")
 	if got != explicit {
 		t.Fatalf("redisURL() = %q, want explicit URL", got)
+	}
+}
+
+func TestLoadRedisSentinelConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://poster:secret@db/poster?sslmode=disable")
+	t.Setenv("REDIS_SENTINEL_ADDRS", " sentinel-1:26379, sentinel-2:26379,, sentinel-3:26379 ")
+	t.Setenv("REDIS_MASTER_NAME", "poster-master")
+	t.Setenv("REDIS_USER", "poster_app")
+	t.Setenv("REDIS_PASSWORD", "app-secret")
+	t.Setenv("REDIS_DB", "2")
+	t.Setenv("REDIS_SENTINEL_CLIENT_USER", "poster_sentinel_client")
+	t.Setenv("REDIS_SENTINEL_CLIENT_PASSWORD", "sentinel-secret")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got, want := strings.Join(cfg.RedisSentinelAddrs, ","), "sentinel-1:26379,sentinel-2:26379,sentinel-3:26379"; got != want {
+		t.Fatalf("RedisSentinelAddrs = %q, want %q", got, want)
+	}
+	if cfg.RedisMasterName != "poster-master" || cfg.RedisUsername != "poster_app" || cfg.RedisPassword != "app-secret" || cfg.RedisDB != 2 || cfg.RedisSentinelUsername != "poster_sentinel_client" || cfg.RedisSentinelPassword != "sentinel-secret" {
+		t.Fatalf("unexpected Sentinel config: %#v", cfg)
+	}
+}
+
+func TestLoadRejectsIncompleteRedisSentinelConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://poster:secret@db/poster?sslmode=disable")
+	t.Setenv("REDIS_SENTINEL_ADDRS", "sentinel-1:26379")
+	t.Setenv("REDIS_USER", "poster_app")
+	t.Setenv("REDIS_PASSWORD", "app-secret")
+	t.Setenv("REDIS_SENTINEL_CLIENT_USER", "")
+	t.Setenv("REDIS_SENTINEL_CLIENT_PASSWORD", "sentinel-secret")
+
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "REDIS_SENTINEL_CLIENT_USER") {
+		t.Fatalf("Load() error = %v, want missing Sentinel client user", err)
 	}
 }

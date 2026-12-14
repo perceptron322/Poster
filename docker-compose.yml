@@ -104,13 +104,19 @@ services:
       REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?Set REDIS_ADMIN_PASSWORD in .env}
       REDIS_REPLICATION_USER: ${REDIS_REPLICATION_USER:-poster_replication}
       REDIS_REPLICATION_PASSWORD: ${REDIS_REPLICATION_PASSWORD:?Set REDIS_REPLICATION_PASSWORD in .env}
+      REDIS_SENTINEL_USER: ${REDIS_SENTINEL_USER:-poster_sentinel}
+      REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:?Set REDIS_SENTINEL_PASSWORD in .env}
+      REDIS_SENTINEL_CLIENT_USER: ${REDIS_SENTINEL_CLIENT_USER:-poster_sentinel_client}
+      REDIS_SENTINEL_CLIENT_PASSWORD: ${REDIS_SENTINEL_CLIENT_PASSWORD:?Set REDIS_SENTINEL_CLIENT_PASSWORD in .env}
+      REDIS_MASTER_NAME: ${REDIS_MASTER_NAME:-poster-master}
+      REDIS_NODE_NAME: redis
     volumes:
       - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./scripts/redis/redis-start.sh:/usr/local/bin/redis-start.sh:ro
       - redis_data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG && redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning INFO replication | grep -q '^role:master'"]
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -203,16 +209,123 @@ services:
       REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?Set REDIS_ADMIN_PASSWORD in .env}
       REDIS_REPLICATION_USER: ${REDIS_REPLICATION_USER:-poster_replication}
       REDIS_REPLICATION_PASSWORD: ${REDIS_REPLICATION_PASSWORD:?Set REDIS_REPLICATION_PASSWORD in .env}
+      REDIS_SENTINEL_USER: ${REDIS_SENTINEL_USER:-poster_sentinel}
+      REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:?Set REDIS_SENTINEL_PASSWORD in .env}
+      REDIS_SENTINEL_CLIENT_USER: ${REDIS_SENTINEL_CLIENT_USER:-poster_sentinel_client}
+      REDIS_SENTINEL_CLIENT_PASSWORD: ${REDIS_SENTINEL_CLIENT_PASSWORD:?Set REDIS_SENTINEL_CLIENT_PASSWORD in .env}
+      REDIS_MASTER_NAME: ${REDIS_MASTER_NAME:-poster-master}
+      REDIS_NODE_NAME: redis-replica
     volumes:
       - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./scripts/redis/redis-start.sh:/usr/local/bin/redis-start.sh:ro
       - redisreplicadata:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG && redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning INFO replication | grep -q 'master_link_status:up'"]
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning ping | grep -q PONG && redis-cli --user \"$${REDIS_ADMIN_USER}\" -a \"$${REDIS_ADMIN_PASSWORD}\" --no-auth-warning INFO replication | grep -Eq '^role:master|master_link_status:up'"]
       interval: 5s
       retries: 20
       timeout: 3s
+
+  redis-sentinel-1:
+    image: redis:7.4-alpine
+    container_name: poster-redis-sentinel-1
+    entrypoint: ["/bin/sh", "/usr/local/bin/sentinel-start.sh"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      redis-replica:
+        condition: service_healthy
+    ports: ["${REDIS_SENTINEL_PORT_1:-26379}:26379"]
+    environment: &redis-sentinel-env
+      REDIS_SENTINEL_USER: ${REDIS_SENTINEL_USER:-poster_sentinel}
+      REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:?Set REDIS_SENTINEL_PASSWORD in .env}
+      REDIS_SENTINEL_CLIENT_USER: ${REDIS_SENTINEL_CLIENT_USER:-poster_sentinel_client}
+      REDIS_SENTINEL_CLIENT_PASSWORD: ${REDIS_SENTINEL_CLIENT_PASSWORD:?Set REDIS_SENTINEL_CLIENT_PASSWORD in .env}
+      REDIS_SENTINEL_PEER_USER: ${REDIS_SENTINEL_PEER_USER:-poster_sentinel_peer}
+      REDIS_SENTINEL_PEER_PASSWORD: ${REDIS_SENTINEL_PEER_PASSWORD:?Set REDIS_SENTINEL_PEER_PASSWORD in .env}
+      REDIS_ADMIN_USER: ${REDIS_ADMIN_USER:-poster_admin}
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?Set REDIS_ADMIN_PASSWORD in .env}
+    volumes:
+      - ./scripts/redis/sentinel-start.sh:/usr/local/bin/sentinel-start.sh:ro
+      - redis_sentinel_1_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_SENTINEL_CLIENT_USER}\" -a \"$${REDIS_SENTINEL_CLIENT_PASSWORD}\" --no-auth-warning -p 26379 ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis-sentinel-2:
+    image: redis:7.4-alpine
+    container_name: poster-redis-sentinel-2
+    entrypoint: ["/bin/sh", "/usr/local/bin/sentinel-start.sh"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      redis-replica:
+        condition: service_healthy
+    ports: ["${REDIS_SENTINEL_PORT_2:-26380}:26379"]
+    environment: *redis-sentinel-env
+    volumes:
+      - ./scripts/redis/sentinel-start.sh:/usr/local/bin/sentinel-start.sh:ro
+      - redis_sentinel_2_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_SENTINEL_CLIENT_USER}\" -a \"$${REDIS_SENTINEL_CLIENT_PASSWORD}\" --no-auth-warning -p 26379 ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis-sentinel-3:
+    image: redis:7.4-alpine
+    container_name: poster-redis-sentinel-3
+    entrypoint: ["/bin/sh", "/usr/local/bin/sentinel-start.sh"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      redis-replica:
+        condition: service_healthy
+    ports: ["${REDIS_SENTINEL_PORT_3:-26381}:26379"]
+    environment: *redis-sentinel-env
+    volumes:
+      - ./scripts/redis/sentinel-start.sh:/usr/local/bin/sentinel-start.sh:ro
+      - redis_sentinel_3_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user \"$${REDIS_SENTINEL_CLIENT_USER}\" -a \"$${REDIS_SENTINEL_CLIENT_PASSWORD}\" --no-auth-warning -p 26379 ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    container_name: poster-api
+    env_file: .env
+    environment:
+      SERVER_PORT: 8081
+      DATABASE_URL: ""
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_SSLMODE: require
+      MONGO_URI: ""
+      MONGO_HOST: mongo
+      MONGO_PORT: 27017
+      REDIS_URL: ""
+      REDIS_REPLICA_URL: ""
+      REDIS_SENTINEL_ADDRS: redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
+      REDIS_MASTER_NAME: ${REDIS_MASTER_NAME:-poster-master}
+    depends_on:
+      db:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      redis-sentinel-1:
+        condition: service_healthy
+      redis-sentinel-2:
+        condition: service_healthy
+      redis-sentinel-3:
+        condition: service_healthy
+    ports: ["${SERVER_PORT:-8081}:8081"]
 
 volumes:
   pgdata:
@@ -220,5 +333,8 @@ volumes:
   mongodata:
   redis_data:
   redisreplicadata:
+  redis_sentinel_1_data:
+  redis_sentinel_2_data:
+  redis_sentinel_3_data:
   prometheus_data:
   grafana_data:

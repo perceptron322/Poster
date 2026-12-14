@@ -35,7 +35,7 @@ check-env:
 
 help:
 	@echo "Доступные команды:"
-	@echo "  make setup            — первый запуск: .env, pre-commit хук, БД и миграции"
+	@echo "  make setup            — первый запуск: .env, PostgreSQL, MongoDB, Redis Sentinel, миграции"
 	@echo "  make env              — создать/дополнить .env из .env.example случайными паролями"
 	@echo "  make db-up            — поднять PostgreSQL в Docker"
 	@echo "  make db-down          — остановить PostgreSQL"
@@ -47,7 +47,7 @@ help:
 	@echo "  make migrate-version  — текущая версия схемы"
 	@echo "  make reset            — сбросить БД и накатить миграции заново"
 	@echo "  make create-roles     — создать роли БД (app, analyst, admin)"
-	@echo "  make run              — запустить приложение"
+	@echo "  make run              — собрать и запустить API в Docker Compose через Redis Sentinel"
 	@echo "  make build            — собрать бинарник"
 	@echo "  make test-api         — проверить API на временных PostgreSQL 16 и MongoDB 7"
 	@echo "  make print-db-url     — показать текущий DB_URL (без пароля)"
@@ -66,7 +66,7 @@ help:
 	@echo "  make mongo-check      — проверки модели и сверка PostgreSQL ↔ MongoDB"
 	@echo "  make mongo-start      — только поднять контейнер MongoDB"
 	@echo "  make redis-up         — поднять Redis master и replica"
-	@echo "  make redis-replication-test — проверить репликацию и чтение после остановки master"
+	@echo "  make redis-replication-test — проверить автоматическое повышение replica и работу API"
 	@echo "  make report-refresh   — пересчитать материализованный отчёт MongoDB"
 	@echo ""
 	@echo "Redis:"
@@ -86,7 +86,7 @@ setup: env
 	@if command -v pre-commit >/dev/null; then pre-commit install; \
 	else echo "pre-commit не установлен: pip install pre-commit && pre-commit install"; fi
 	@command -v migrate >/dev/null || { echo "нужен golang-migrate: https://github.com/golang-migrate/migrate"; exit 1; }
-	docker compose up -d --wait db mongo redis redis-replica
+	docker compose up -d --wait db mongo redis redis-replica redis-sentinel-1 redis-sentinel-2 redis-sentinel-3
 	$(MAKE) mongo-rs-init
 	$(MAKE) migrate
 	$(MAKE) mongo-schema
@@ -95,10 +95,10 @@ db-up:
 	docker compose up -d --wait db
 
 redis-up:
-	docker compose up -d --wait redis redis-replica
+	docker compose up -d --wait redis redis-replica redis-sentinel-1 redis-sentinel-2 redis-sentinel-3
 
 redis-down:
-	docker compose stop redis redis-replica
+	docker compose stop redis redis-replica redis-sentinel-1 redis-sentinel-2 redis-sentinel-3
 
 redis-replication-test:
 	@sh scripts/redis/replication-test.sh
@@ -145,10 +145,10 @@ test-api: build
 	python3 -B scripts/test-api.py
 
 run:
-	set -a && . ./.env && set +a && go run ./cmd/api
+	docker compose up --build api
 
 build:
-	go build -o bin/api ./cmd/api
+	CGO_ENABLED=0 go build -o bin/api ./cmd/api
 
 print-db-url:
 	@echo "$$POSTER_MIGRATION_URL" | sed -E 's#(://[^:/]+:)[^@]+@#\1****@#'

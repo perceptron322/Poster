@@ -76,20 +76,41 @@ func main() {
 	}
 	defer db.Close()
 
-	redisOptions, err := redis.ParseURL(cfg.RedisURL)
-	if err != nil {
-		log.Fatal("Некорректный REDIS_URL")
+	var cache *redis.Client
+	var cacheReplica *redis.Client
+	if len(cfg.RedisSentinelAddrs) > 0 && os.Getenv("REDIS_URL") == "" {
+		cache = redis.NewFailoverClient(&redis.FailoverOptions{
+			MasterName:            cfg.RedisMasterName,
+			SentinelAddrs:         cfg.RedisSentinelAddrs,
+			SentinelUsername:      cfg.RedisSentinelUsername,
+			SentinelPassword:      cfg.RedisSentinelPassword,
+			Username:              cfg.RedisUsername,
+			Password:              cfg.RedisPassword,
+			DB:                    cfg.RedisDB,
+			MaxRetries:            5,
+			DialTimeout:           2 * time.Second,
+			ReadTimeout:           2 * time.Second,
+			WriteTimeout:          2 * time.Second,
+			ContextTimeoutEnabled: true,
+		})
+	} else {
+		redisOptions, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			log.Fatal("Некорректный REDIS_URL")
+		}
+		redisOptions.ContextTimeoutEnabled = true
+		cache = redis.NewClient(redisOptions)
+		if os.Getenv("REDIS_REPLICA_URL") != "" {
+			replicaOptions, err := redis.ParseURL(cfg.RedisReplicaURL)
+			if err != nil {
+				log.Fatal("Некорректный REDIS_REPLICA_URL")
+			}
+			replicaOptions.ContextTimeoutEnabled = true
+			cacheReplica = redis.NewClient(replicaOptions)
+			defer cacheReplica.Close()
+		}
 	}
-	redisOptions.ContextTimeoutEnabled = true
-	cache := redis.NewClient(redisOptions)
 	defer cache.Close()
-	replicaOptions, err := redis.ParseURL(cfg.RedisReplicaURL)
-	if err != nil {
-		log.Fatal("Некорректный REDIS_REPLICA_URL")
-	}
-	replicaOptions.ContextTimeoutEnabled = true
-	cacheReplica := redis.NewClient(replicaOptions)
-	defer cacheReplica.Close()
 	content, err := mongo.Connect(options.Client().ApplyURI(cfg.MongoURI).
 		SetServerSelectionTimeout(2 * time.Second).SetTimeout(4 * time.Second))
 	if err != nil {

@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
 import threading
 import time
@@ -51,8 +50,8 @@ class Client:
             return value
 
 
-def wait_for(probe):
-    for _ in range(100):
+def wait_for(probe, attempts=100):
+    for _ in range(attempts):
         try:
             if probe():
                 return
@@ -68,7 +67,14 @@ def redis_cli(container, admin_user, admin_password, *args):
                capture_output=True).stdout.strip()
 
 
-def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password, stampede_output=None):
+def sentinel_cli(container, username, password, *args):
+    return run("docker", "exec", container, "redis-cli", "--user", username,
+               "-a", password, "--no-auth-warning", "--raw", *args,
+               capture_output=True).stdout.strip()
+
+
+def exercise(base, sql, mongo, redis_master, redis_replica, sentinels, redis_admin_user,
+             redis_admin_password, sentinel_client_user, sentinel_client_password, stampede_output=None):
     with urllib.request.urlopen(base + "/", timeout=5) as response:
         assert response.url == base + "/swagger/"
         assert b"SwaggerUIBundle(" in response.read()
@@ -258,8 +264,22 @@ def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, re
               "SET", f"poster:cache:event:v1:{cached_id}", json.dumps(cached_event), "EX", "300")
     assert guest.call("GET", event_path)["title"] == cached_event["title"]
     assert redis_cli(redis_master, redis_admin_user, redis_admin_password, "WAIT", "1", "10000") == "1"
-    run("docker", "stop", redis_master, stdout=subprocess.DEVNULL)
-    assert guest.call("GET", event_path)["title"] == cached_event["title"]
+    # Keep its network endpoint/DNS address present while it is unresponsive;
+    # Sentinel needs the last known address to finish failure detection.
+    run("docker", "pause", redis_master, stdout=subprocess.DEVNULL)
+    def sentinel_elected_replica():
+        return sentinel_cli(sentinels[0], sentinel_client_user, sentinel_client_password,
+                            "-p", "26379", "SENTINEL", "get-master-addr-by-name",
+                            "poster-master").splitlines() == ["poster-test-redis-replica", "6379"]
+
+    wait_for(lambda: "role:master" in redis_cli(redis_replica, redis_admin_user,
+                                                  redis_admin_password, "INFO", "replication"),
+             attempts=600)
+    wait_for(sentinel_elected_replica, attempts=600)
+    elected = sentinel_cli(sentinels[0], sentinel_client_user, sentinel_client_password,
+                           "-p", "26379", "SENTINEL", "get-master-addr-by-name", "poster-master")
+    assert elected.splitlines() == ["poster-test-redis-replica", "6379"], elected
+    wait_for(lambda: guest.call("GET", event_path)["title"] == cached_event["title"])
     run("docker", "stop", redis_replica, stdout=subprocess.DEVNULL)
     guest.call("GET", events + "/popular", 503)
     # Both cache nodes are down: the report must still come from MongoDB.
@@ -282,44 +302,84 @@ def main():
         redis_admin_password = secrets.token_hex(24)
         redis_replication_user = "poster_replication"
         redis_replication_password = secrets.token_hex(24)
+        redis_sentinel_user = "poster_sentinel"
+        redis_sentinel_password = secrets.token_hex(24)
+        sentinel_client_user = "poster_sentinel_client"
+        sentinel_client_password = secrets.token_hex(24)
+        sentinel_peer_user = "poster_sentinel_peer"
+        sentinel_peer_password = secrets.token_hex(24)
         redis_env = ["-e", f"REDIS_USER={redis_app_user}", "-e", f"REDIS_PASSWORD={redis_app_password}",
                      "-e", f"REDIS_ADMIN_USER={redis_admin_user}", "-e", f"REDIS_ADMIN_PASSWORD={redis_admin_password}",
                      "-e", f"REDIS_REPLICATION_USER={redis_replication_user}",
-                     "-e", f"REDIS_REPLICATION_PASSWORD={redis_replication_password}"]
+                     "-e", f"REDIS_REPLICATION_PASSWORD={redis_replication_password}",
+                     "-e", f"REDIS_SENTINEL_USER={redis_sentinel_user}",
+                     "-e", f"REDIS_SENTINEL_PASSWORD={redis_sentinel_password}",
+                     "-e", f"REDIS_SENTINEL_CLIENT_USER={sentinel_client_user}",
+                     "-e", f"REDIS_SENTINEL_CLIENT_PASSWORD={sentinel_client_password}",
+                     "-e", f"REDIS_SENTINEL_PEER_USER={sentinel_peer_user}",
+                     "-e", f"REDIS_SENTINEL_PEER_PASSWORD={sentinel_peer_password}",
+                     "-e", "REDIS_MASTER_NAME=poster-master"]
         redis_mounts = ["-v", str(ROOT / "config/redis/redis.conf") + ":/usr/local/etc/redis/redis.conf:ro",
                         "-v", str(ROOT / "scripts/redis/redis-start.sh") + ":/usr/local/bin/redis-start.sh:ro"]
-        redis_master = run("docker", "run", "--rm", "-d", "--network", network,
+        # Keep the stopped container attached to the network so its Redis DNS
+        # alias remains resolvable while Sentinel marks it down and promotes.
+        redis_master = run("docker", "run", "-d", "--network", network,
                            "--network-alias", "redis", "-p", "127.0.0.1::6379", *redis_env, *redis_mounts,
+                           "-e", "REDIS_NODE_NAME=redis",
                            "--entrypoint", "/bin/sh", "redis:7.4-alpine", "/usr/local/bin/redis-start.sh", "master",
                            capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_master], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
-        redis_replica = run("docker", "run", "--rm", "-d", "--network", network,
+        redis_replica = run("docker", "run", "-d", "--network", network,
                             "--network-alias", "poster-test-redis-replica", "-p", "127.0.0.1::6379",
-                            *redis_env, *redis_mounts, "--entrypoint", "/bin/sh", "redis:7.4-alpine",
+                            *redis_env, "-e", "REDIS_NODE_NAME=poster-test-redis-replica", *redis_mounts,
+                            "--entrypoint", "/bin/sh", "redis:7.4-alpine",
                             "/usr/local/bin/redis-start.sh", "replica",
                             capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_replica], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
+
+        sentinel_mounts = ["-v", str(ROOT / "scripts/redis/sentinel-start.sh") + ":/usr/local/bin/sentinel-start.sh:ro"]
+        sentinels = []
+        for index in range(1, 4):
+            sentinel = run("docker", "run", "--rm", "-d", "--network", network,
+                           "--network-alias", f"poster-test-sentinel-{index}", *redis_env,
+                           *sentinel_mounts, "--entrypoint", "/bin/sh", "redis:7.4-alpine",
+                           "/usr/local/bin/sentinel-start.sh", capture_output=True).stdout.strip()
+            sentinels.append(sentinel)
+            cleanup.callback(subprocess.run, ["docker", "rm", "-f", sentinel], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
         wait_for(lambda: redis_cli(redis_master, redis_admin_user, redis_admin_password,
                                    "INFO", "replication").find("role:master") >= 0 and
                  redis_cli(redis_replica, redis_admin_user, redis_admin_password,
                            "INFO", "replication").find("master_link_status:up") >= 0)
+        wait_for(lambda: sum(line == "name" for line in sentinel_cli(
+            sentinels[0], sentinel_client_user, sentinel_client_password, "-p", "26379",
+            "SENTINEL", "sentinels", "poster-master").splitlines()) == 2)
         redis_master_port = run("docker", "port", redis_master, "6379", capture_output=True).stdout.strip().split(":")[-1]
         redis_replica_port = run("docker", "port", redis_replica, "6379", capture_output=True).stdout.strip().split(":")[-1]
         env.update(REDIS_USER=redis_app_user, REDIS_PASSWORD=redis_app_password,
                    REDIS_ADMIN_USER=redis_admin_user, REDIS_ADMIN_PASSWORD=redis_admin_password,
                    REDIS_REPLICATION_USER=redis_replication_user,
-                   REDIS_REPLICATION_PASSWORD=redis_replication_password, REDIS_DB="0",
+                   REDIS_REPLICATION_PASSWORD=redis_replication_password,
+                   REDIS_SENTINEL_USER=redis_sentinel_user,
+                   REDIS_SENTINEL_PASSWORD=redis_sentinel_password,
+                   REDIS_SENTINEL_CLIENT_USER=sentinel_client_user,
+                   REDIS_SENTINEL_CLIENT_PASSWORD=sentinel_client_password,
+                   REDIS_SENTINEL_PEER_USER=sentinel_peer_user,
+                   REDIS_SENTINEL_PEER_PASSWORD=sentinel_peer_password,
+                   REDIS_MASTER_NAME="poster-master", REDIS_DB="0",
                    REDIS_URL=f"redis://{redis_app_user}:{redis_app_password}@127.0.0.1:{redis_master_port}/0",
                    REDIS_REPLICA_URL=f"redis://{redis_app_user}:{redis_app_password}@127.0.0.1:{redis_replica_port}/0")
 
-        container = run("docker", "run", "--rm", "-d", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=poster_test",
+        container = run("docker", "run", "--rm", "-d", "--network", network,
+                    "--network-alias", "poster-test-db", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=poster_test",
                     "-p", "127.0.0.1::5432", "postgres:16", env=env, capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", container], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
         env.update(MONGO_INITDB_ROOT_USERNAME="poster", MONGO_INITDB_ROOT_PASSWORD=secrets.token_hex(20))
-        mongo_container = run("docker", "run", "--rm", "-d", "-e", "MONGO_INITDB_ROOT_USERNAME",
+        mongo_container = run("docker", "run", "--rm", "-d", "--network", network,
+                              "--network-alias", "poster-test-mongo", "-e", "MONGO_INITDB_ROOT_USERNAME",
                               "-e", "MONGO_INITDB_ROOT_PASSWORD", "-p", "127.0.0.1::27017",
                               "--entrypoint", "bash", "mongo:7.0", "-c",
                               "openssl rand -base64 756 > /data/db/keyfile && chmod 400 /data/db/keyfile "
@@ -344,7 +404,7 @@ def main():
         env.pop("MONGO_URI", None)
         env.update(MONGO_HOST="127.0.0.1", MONGO_PORT=mongo_port, MONGO_DB="test_content", MONGO_USER="poster",
                    MONGO_PASSWORD=env["MONGO_INITDB_ROOT_PASSWORD"])
-        port = run("docker", "port", container, "5432", capture_output=True).stdout.strip().split(":")[-1]
+        pg_port = run("docker", "port", container, "5432", capture_output=True).stdout.strip().split(":")[-1]
         def sql(statement, database="poster_test"):
             return run("docker", "exec", "-i", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
                        "-U", "postgres", "-d", database, input=statement, capture_output=True).stdout.strip()
@@ -364,7 +424,7 @@ def main():
             sql("".join(f"\\set {k} {v}\n" for k, v in values.items()) + role_script, database)
         apply_roles("legacy")
         for db_name in ("legacy", "poster_test"):
-            dsn = f"postgres://postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:{port}/{db_name}?sslmode=disable"
+            dsn = f"postgres://postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:{pg_port}/{db_name}?sslmode=disable"
             env.update(DATABASE_URL=dsn, DB_URL=dsn)
             run("make", "-e", "migrate", env=env)
             run("make", "-e", "migrate", env=env)
@@ -373,28 +433,42 @@ def main():
         apply_roles("poster_test")
         assert sql("SELECT has_table_privilege('analyst_user','user_credentials','SELECT')") == 'f'
         assert sql("SELECT has_table_privilege('analyst_user','user_sessions','SELECT')") == 'f'
-        env["DATABASE_URL"] = f"postgres://app_user:{app_password}@127.0.0.1:{port}/poster_test?sslmode=disable"
+        app_database_url = f"postgres://app_user:{app_password}@poster-test-db:5432/poster_test?sslmode=disable"
+        env["DATABASE_URL"] = app_database_url
         assert sql("SELECT count(*) FROM users", "legacy") == "3"
         assert sql("SELECT count(*) FROM location_bookings", "legacy") == "2"
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        env["SERVER_PORT"] = str(port)
-        base = f"http://127.0.0.1:{port}"
-        with subprocess.Popen([ROOT / "bin/api"], env=env, cwd=ROOT) as process:
-            try:
-                wait_for(lambda: Client(base).call("GET", "/readyz") == {"status": "ok"})
-                exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password, args.stampede_output)
-                run("docker", "stop", mongo_container, stdout=subprocess.DEVNULL)
-                Client(base).call("GET", "/readyz", 503)
-                Client(base).call("GET", "/api/v1/performers", 503)
-                Client(base).call("GET", "/api/v1/events", 200)
-                run("docker", "stop", container, stdout=subprocess.DEVNULL)
-                Client(base).call("GET", "/readyz", 503)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-    print("OK: PostgreSQL, MongoDB, Redis master/replica и сквозные сценарии HTTP API")
+        api_env = {
+            "SERVER_PORT": "8081", "DATABASE_URL": app_database_url,
+            "MONGO_URI": f"mongodb://poster:{env['MONGO_INITDB_ROOT_PASSWORD']}@poster-test-mongo:27017/?authSource=admin&directConnection=true",
+            "MONGO_DB": "test_content", "COOKIE_SECURE": "false",
+            "REDIS_URL": "", "REDIS_REPLICA_URL": "",
+            "REDIS_SENTINEL_ADDRS": "poster-test-sentinel-1:26379,poster-test-sentinel-2:26379,poster-test-sentinel-3:26379",
+            "REDIS_MASTER_NAME": "poster-master", "REDIS_USER": redis_app_user,
+            "REDIS_PASSWORD": redis_app_password, "REDIS_DB": "0",
+            "REDIS_SENTINEL_CLIENT_USER": sentinel_client_user,
+            "REDIS_SENTINEL_CLIENT_PASSWORD": sentinel_client_password,
+        }
+        api_args = ["docker", "run", "--rm", "-d", "--network", network,
+                    "--name", "poster-test-api", "-p", "127.0.0.1::8081",
+                    "-v", str(ROOT / "bin/api") + ":/app:ro", "--entrypoint", "/app"]
+        for key, value in api_env.items():
+            api_args.extend(["-e", f"{key}={value}"])
+        api_args.append("redis:7.4-alpine")
+        api_container = run(*api_args, capture_output=True).stdout.strip()
+        cleanup.callback(subprocess.run, ["docker", "rm", "-f", api_container], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        api_port = run("docker", "port", api_container, "8081", capture_output=True).stdout.strip().split(":")[-1]
+        base = f"http://127.0.0.1:{api_port}"
+        wait_for(lambda: Client(base).call("GET", "/readyz") == {"status": "ok"})
+        exercise(base, sql, mongo, redis_master, redis_replica, sentinels, redis_admin_user,
+                 redis_admin_password, sentinel_client_user, sentinel_client_password, args.stampede_output)
+        run("docker", "stop", mongo_container, stdout=subprocess.DEVNULL)
+        Client(base).call("GET", "/readyz", 503)
+        Client(base).call("GET", "/api/v1/performers", 503)
+        Client(base).call("GET", "/api/v1/events", 200)
+        run("docker", "stop", container, stdout=subprocess.DEVNULL)
+        Client(base).call("GET", "/readyz", 503)
+    print("OK: PostgreSQL, MongoDB, Redis Sentinel failover и сквозные сценарии HTTP API")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 # Redis: кэш мероприятий и резервирование билетов
 
-Redis master и read-only replica входят в Compose. ACL для клиента API и репликации настраивается через `.env`; Redis persistence использует AOF (`appendfsync everysec`) и периодический RDB snapshot. PostgreSQL остаётся источником истины для мероприятий и оплаченных заказов. MongoDB хранит дополнительный контент.
+Redis master, replica и три Sentinel входят в Compose. ACL для приложения, Sentinel, связи между Sentinel и репликации формируется при запуске из `.env`; каждый Redis-узел хранит writable runtime-конфигурацию в своём persistent volume, включая credentials репликации, чтобы бывший master мог подключиться к новому после переключения. Redis persistence использует AOF (`appendfsync everysec`) и периодические RDB snapshots. PostgreSQL остаётся источником истины для мероприятий и оплаченных заказов. MongoDB хранит дополнительный контент.
+
+Sentinel отслеживают master `poster-master`. Кворум — два Sentinel из трёх. При отказе master Sentinel выбирают доступную replica, переводят её в master и переподключают остальные узлы. API подключается через `redis.NewFailoverClient`, перечисляя три Sentinel; после выборов go-redis повторно запрашивает адрес master и пересоздаёт соединения. API запускается внутри Compose-сети командой `make run`, чтобы видеть DNS-имена узлов Redis, которые Sentinel возвращают клиенту. Sentinel не обеспечивают непрерывность каждого запроса: пока идёт выбор, отдельная Redis-операция может завершиться ошибкой. Репликация асинхронна, поэтому запись, не дошедшая до replica, может потеряться при отказе.
 
 ## Сценарии
 
@@ -48,10 +50,13 @@ Redis master и read-only replica входят в Compose. ACL для клиен
 make redis-up
 docker compose exec redis sh -c 'redis-cli --user "$REDIS_ADMIN_USER" -a "$REDIS_ADMIN_PASSWORD" --no-auth-warning PING'
 docker compose exec redis-replica sh -c 'redis-cli --user "$REDIS_ADMIN_USER" -a "$REDIS_ADMIN_PASSWORD" --no-auth-warning INFO replication'
+docker compose exec redis-sentinel-1 sh -c 'redis-cli --user "$REDIS_SENTINEL_CLIENT_USER" -a "$REDIS_SENTINEL_CLIENT_PASSWORD" --no-auth-warning -p 26379 SENTINEL master poster-master'
 make test-redis-restart
 make redis-replication-test
 ```
 
-API строит URL подключения из `REDIS_USER`, `REDIS_PASSWORD`, `REDIS_PORT`, `REDIS_REPLICA_PORT` и `REDIS_DB`; `REDIS_URL` и `REDIS_REPLICA_URL` могут переопределить полные URL. `scripts/redis/replication-test.sh` ждёт подтверждения `WAIT 1`, читает скопированные данные с replica после остановки master и проверяет отказ при остановке обоих узлов. Replica не повышается в master автоматически.
+Compose передаёт API адреса `redis-sentinel-1:26379`, `redis-sentinel-2:26379`, `redis-sentinel-3:26379` и имя master `poster-master`. Redis Sentinel client auth (`REDIS_SENTINEL_CLIENT_USER/PASSWORD`) отличается от Redis data-node credentials (`REDIS_USER/PASSWORD`). Если задан `REDIS_URL`, приложение использует прямое подключение вместо Sentinel — этот режим предназначен для локального/внешнего Redis без Sentinel.
+
+`make redis-replication-test` подтверждает запись через `WAIT 1`, временно приостанавливает ответы текущего master, ждёт автоматического повышения, проверяет новый адрес в Sentinel и выполняет HTTP-запросы к запущенному API. Затем старый узел возобновляется и должен присоединиться как replica. Проверка оставляет API запущенным. Если локальная база не готова для API, `SKIP_API=1 make redis-replication-test` проверяет Redis-кластер отдельно. Во время ручной проверки старый master можно восстановить командой `docker compose unpause redis redis-replica`.
 
 Проверка резервирования API остаётся прежней: создать резерв POST `/api/v1/events/{id}/reservations`, повторить от другого пользователя (ожидается конфликт), затем оплатить через POST `/api/v1/orders` с выданным `reservation_id` либо освободить DELETE. Для просмотра кэша: дважды вызвать GET `/api/v1/events/{id}`, затем PATCH карточку организатором и проверить, что следующий GET отражает обновление.
