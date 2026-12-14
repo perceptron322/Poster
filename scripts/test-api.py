@@ -100,6 +100,9 @@ def exercise(base, sql, mongo):
     eid = first["id"]
     path = f"{events}/{eid}"
     assert first["available"] == 3
+    guest.call("GET", path)
+    popular = guest.call("GET", events + "/popular")
+    assert any(item["event_id"] == eid and item["views"] >= 1 for item in popular)
     page = path + "/page"
     content = {"summary": "Живая музыка", "details": {"genre": "jazz", "age_limit": 6},
                "program": [], "performer_ids": ["perf-0001"], "gallery": []}
@@ -112,6 +115,9 @@ def exercise(base, sql, mongo):
     organizer.call("PUT", page, 400, {**content, "details": {"topic": "wrong type"}})
     published = organizer.call("PUT", page, 200, content)
     assert published["details"] == content["details"] and published["rating"] == {"count": 0, "avg": None}
+    mongo("db.event_report_summary.insertOne({_id:'summary',by_type:[{_id:'concert',count:1}],by_rating_bucket:[],top_rated_events:[],refreshed_at:new Date(),source_collection:'event_pages'})")
+    report = guest.call("GET", api + "/reports/events")
+    assert report["source_collection"] == "event_pages" and report["by_type"][0]["_id"] == "concert"
     for version in ("{}", "{schemaVersion:Int32(1)}"):
         mongo(f"db.event_pages.updateOne({{_id:{eid}}},[{{$unset:['schemaVersion','content']}},{{$set:{{summary:'V1'}}}},{{$set:{version}}}])")
         assert guest.call("GET", page)["summary"] == "V1"
@@ -228,14 +234,26 @@ def main():
         env.update(MONGO_INITDB_ROOT_USERNAME="poster", MONGO_INITDB_ROOT_PASSWORD=secrets.token_hex(20))
         mongo_container = run("docker", "run", "--rm", "-d", "-e", "MONGO_INITDB_ROOT_USERNAME",
                               "-e", "MONGO_INITDB_ROOT_PASSWORD", "-p", "127.0.0.1::27017", "mongo:7.0",
+                              "--replSet", "rs0", "--bind_ip_all",
                               env=env, capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", mongo_container],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        redis_container = run("docker", "run", "--rm", "-d", "-p", "127.0.0.1::6379", "redis:7-alpine",
+                              capture_output=True).stdout.strip()
+        cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_container],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        redis_port = run("docker", "port", redis_container, "6379", capture_output=True).stdout.strip().split(":")[-1]
+        wait_for(lambda: subprocess.run(["docker", "exec", redis_container, "redis-cli", "PING"],
+                                        capture_output=True).stdout.strip() == b"PONG")
         mongo_port = run("docker", "port", mongo_container, "27017", capture_output=True).stdout.strip().split(":")[-1]
         mongo_cmd = ["docker", "exec", mongo_container, "sh", "-c",
                      'exec mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" '
                      '--authenticationDatabase admin test_content "$@"', "sh"]
         wait_for(lambda: subprocess.run([*mongo_cmd, "--eval", "db.runCommand({ping:1})"], capture_output=True).returncode == 0)
+        run(*mongo_cmd, "--eval", "rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]})",
+            stdout=subprocess.DEVNULL)
+        wait_for(lambda: subprocess.run([*mongo_cmd, "--eval", "db.hello().isWritablePrimary"],
+                                        capture_output=True, text=True).stdout.strip() == "true")
         run("docker", "cp", str(ROOT / "scripts/mongo/01_schema.js"), mongo_container + ":/tmp/schema.js")
         run(*mongo_cmd, "--file", "/tmp/schema.js", stdout=subprocess.DEVNULL)
         def mongo(js):
@@ -243,6 +261,7 @@ def main():
         env.pop("MONGO_URI", None)
         env.update(MONGO_HOST="127.0.0.1", MONGO_PORT=mongo_port, MONGO_DB="test_content", MONGO_USER="poster",
                    MONGO_PASSWORD=env["MONGO_INITDB_ROOT_PASSWORD"])
+        env["REDIS_URL"] = f"redis://127.0.0.1:{redis_port}/0"
         port = run("docker", "port", container, "5432", capture_output=True).stdout.strip().split(":")[-1]
         def sql(statement, database="poster_test"):
             return run("docker", "exec", "-i", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",

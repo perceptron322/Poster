@@ -12,6 +12,10 @@
 
 # [Спринт 7](docs/sprint-07.md)
 
+# [Спринт 8](docs/sprint_08.md)
+
+# [Спринт 9](docs/sprint-09.md)
+
 # Poster
 
 Poster — афиша мероприятий с публикацией, покупкой и возвратом билетов. Бэкенд работает на Go, PostgreSQL и MongoDB. [Спецификация OpenAPI](docs/openapi.yaml) · [Архитектура и бизнес-правила](docs/architecture.md)
