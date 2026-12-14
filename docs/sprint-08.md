@@ -4,9 +4,19 @@
 
 - Дополнены сквозные HTTP-проверки рейтинга просмотров `GET /api/v1/events/popular` и отчёта `GET /api/v1/reports/events`; тестовый стенд дополнен Redis и MongoDB Replica Set.
 - Обновление снимка MongoDB при изменении и отмене мероприятия перенесено за пределы SQL-транзакции.
-- В итоговом API доступны покупка, возврат, отмена, рейтинг просмотров, сводный отчёт и объединённая страница мероприятия из PostgreSQL и MongoDB. Кроме отчёта, эти операции существовали до спринта 8; endpoint отчёта добавлен в работе участника 2.
+- В итоговом API доступны покупка, возврат, отмена, рейтинг просмотров, сводный отчёт и объединённая страница мероприятия из PostgreSQL и MongoDB.
 
-Файлы: [events.go](../internal/api/events.go), [test-api.py](../scripts/test-api.py).
+| Метод и путь | Назначение |
+| --- | --- |
+| `POST /api/v1/orders` | Покупка билетов, создание оплаченного заказа в PostgreSQL |
+| `POST /api/v1/me/orders/{id}/refunds` | Возврат билетов и пересчёт суммы заказа |
+| `POST /api/v1/events/{id}/cancel` | Отмена мероприятия и связанных билетов |
+| `GET /api/v1/events/popular` | Рейтинг просмотров из Redis |
+| `GET /api/v1/reports/events` | Аналитический отчёт MongoDB с кэшированием в Redis |
+| `GET /api/v1/performers` | Справочник исполнителей из MongoDB |
+| `GET /api/v1/events/{id}/page` | Страница мероприятия с данными PostgreSQL и MongoDB |
+
+Файлы: [маршруты API](../internal/api/server.go), [events.go](../internal/api/events.go), [test-api.py](../scripts/test-api.py).
 
 ## Участник 2 — cache-aside
 
