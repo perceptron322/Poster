@@ -79,7 +79,12 @@ func main() {
 	}
 	cache := redis.NewClient(redisOptions)
 	defer cache.Close()
-
+	replicaOptions, err := redis.ParseURL(cfg.RedisReplicaURL)
+	if err != nil {
+		log.Fatal("Некорректный REDIS_REPLICA_URL")
+	}
+	cacheReplica := redis.NewClient(replicaOptions)
+	defer cacheReplica.Close()
 	content, err := mongo.Connect(options.Client().ApplyURI(cfg.MongoURI).
 		SetServerSelectionTimeout(2 * time.Second).SetTimeout(4 * time.Second))
 	if err != nil {
@@ -92,7 +97,7 @@ func main() {
 	}()
 
 	// Создаем основной обработчик
-	baseHandler := api.New(db, content.Database(cfg.MongoDB), cache, cfg.CookieSecure)
+	baseHandler := api.New(db, content.Database(cfg.MongoDB), cache, cfg.CookieSecure, cacheReplica)
 
 	// Оборачиваем его в middleware для метрик
 	appHandler := metricsMiddleware(baseHandler)

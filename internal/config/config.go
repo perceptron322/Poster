@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"net/url"
 	"os"
@@ -10,21 +9,16 @@ import (
 )
 
 type Config struct {
-	ServerPort   string
-	DatabaseURL  string
-	MongoURI     string
-	MongoDB      string
-	RedisURL     string
-	CookieSecure bool
+	ServerPort      string
+	DatabaseURL     string
+	MongoURI        string
+	MongoDB         string
+	RedisURL        string
+	RedisReplicaURL string
+	CookieSecure    bool
 }
 
 func Load() (*Config, error) {
-	// 🔥 DEBUG: что видит Go
-	log.Printf("DEBUG: MONGO_URI=%q", os.Getenv("MONGO_URI"))
-	log.Printf("DEBUG: MONGO_PORT=%q", os.Getenv("MONGO_PORT"))
-	log.Printf("DEBUG: MONGO_HOST=%q", os.Getenv("MONGO_HOST"))
-	log.Printf("DEBUG: MONGO_PASSWORD set=%v", os.Getenv("MONGO_PASSWORD") != "")
-
 	dbURL, err := databaseURL()
 	if err != nil {
 		return nil, err
@@ -33,19 +27,15 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("COOKIE_SECURE: %w", err)
 	}
-
-	cfg := &Config{
-		CookieSecure: secure,
-		ServerPort:   envOr("SERVER_PORT", "8081"),
-		DatabaseURL:  dbURL,
-		MongoURI:     mongoURI(),
-		MongoDB:      envOr("MONGO_DB", "poster_content"),
-		RedisURL:     envOr("REDIS_URL", "redis://localhost:6379/0"),
-	}
-
-	log.Printf("DEBUG: cfg.MongoURI=%q", cfg.MongoURI)
-
-	return cfg, nil
+	return &Config{
+		CookieSecure:    secure,
+		ServerPort:      envOr("SERVER_PORT", "8081"),
+		DatabaseURL:     dbURL,
+		MongoURI:        mongoURI(),
+		MongoDB:         envOr("MONGO_DB", "poster_content"),
+		RedisURL:        redisURL("REDIS_URL", "REDIS_HOST", "REDIS_PORT", "localhost", "6379", "REDIS_USER", "REDIS_PASSWORD"),
+		RedisReplicaURL: redisURL("REDIS_REPLICA_URL", "REDIS_REPLICA_HOST", "REDIS_REPLICA_PORT", "localhost", "6380", "REDIS_USER", "REDIS_PASSWORD"),
+	}, nil
 }
 
 func (c *Config) String() string {
@@ -86,11 +76,29 @@ func mongoURI() string {
 
 	if password := os.Getenv("MONGO_PASSWORD"); password != "" {
 		u.User = url.UserPassword(envOr("MONGO_USER", "poster"), password)
-		u.RawQuery = "authSource=admin&directConnection=true"
-	} else {
-		u.RawQuery = "directConnection=true"
+		u.Path = "/"
 	}
+	u.RawQuery = "authSource=admin&directConnection=true"
 
+	return u.String()
+}
+
+func redisURL(explicit, hostKey, portKey, defaultHost, defaultPort, userKey, passwordKey string) string {
+	if value := os.Getenv(explicit); value != "" {
+		return value
+	}
+	u := url.URL{
+		Scheme: "redis",
+		Host:   net.JoinHostPort(envOr(hostKey, defaultHost), envOr(portKey, defaultPort)),
+		Path:   "/" + envOr("REDIS_DB", "0"),
+	}
+	if user, password := os.Getenv(userKey), os.Getenv(passwordKey); user != "" {
+		if password != "" {
+			u.User = url.UserPassword(user, password)
+		} else {
+			u.User = url.User(user)
+		}
+	}
 	return u.String()
 }
 

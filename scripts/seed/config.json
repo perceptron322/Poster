@@ -2,5 +2,6 @@
   "seed": 42,
   "mode": "dev",
   "database": "poster",
+  "as_of": "2026-12-14T00:00:00Z",
   "ticket_rows": 0
 }

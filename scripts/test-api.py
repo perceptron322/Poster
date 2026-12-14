@@ -49,13 +49,19 @@ def wait_for(probe):
         try:
             if probe():
                 return
-        except (urllib.error.URLError, AssertionError):
+        except (urllib.error.URLError, subprocess.CalledProcessError, AssertionError):
             pass
         time.sleep(0.15)
     raise RuntimeError("Сервис не перешёл в ожидаемое состояние")
 
 
-def exercise(base, sql, mongo):
+def redis_cli(container, admin_user, admin_password, *args):
+    return run("docker", "exec", container, "redis-cli", "--user", admin_user,
+               "-a", admin_password, "--no-auth-warning", "--raw", *args,
+               capture_output=True).stdout.strip()
+
+
+def exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password):
     with urllib.request.urlopen(base + "/", timeout=5) as response:
         assert response.url == base + "/swagger/"
         assert b"SwaggerUIBundle(" in response.read()
@@ -103,6 +109,11 @@ def exercise(base, sql, mongo):
     guest.call("GET", path)
     popular = guest.call("GET", events + "/popular")
     assert any(item["event_id"] == eid and item["views"] >= 1 for item in popular)
+    reservation_path = path + "/reservations"
+    reservation = organizer.call("POST", reservation_path, 201, {})
+    assert reservation["reservation_id"] and reservation["expires_at"]
+    organizer.call("POST", reservation_path, 409, {})
+    organizer.call("DELETE", reservation_path + "?reservation_id=" + reservation["reservation_id"], 204)
     page = path + "/page"
     content = {"summary": "Живая музыка", "details": {"genre": "jazz", "age_limit": 6},
                "program": [], "performer_ids": ["perf-0001"], "gallery": []}
@@ -223,45 +234,100 @@ def exercise(base, sql, mongo):
     other.call("POST", events + f"/{second['id']}/cancel", 409)
     buy(buyer, 1, 409, event_id=second["id"])
 
+    cached_id = 2147483647
+    cached_event = {
+        "id": cached_id, "title": "Redis replica failover probe", "description": "probe",
+        "cover": "https://example.org/probe.jpg", "starts_at": "2027-01-01T00:00:00Z",
+        "duration_minutes": 60, "type": "concert", "ticket_price": "10.00",
+        "status": "published", "organizer_id": 1, "organizer_name": "Probe",
+        "location": {"id": 1, "name": "Probe", "address": "Probe", "capacity": 10}, "available": 9,
+    }
+    event_path = events + "/" + str(cached_id)
+    redis_cli(redis_master, redis_admin_user, redis_admin_password,
+              "SET", f"poster:cache:event:v1:{cached_id}", json.dumps(cached_event), "EX", "300")
+    assert guest.call("GET", event_path)["title"] == cached_event["title"]
+    assert redis_cli(redis_master, redis_admin_user, redis_admin_password, "WAIT", "1", "10000") == "1"
+    run("docker", "stop", redis_master, stdout=subprocess.DEVNULL)
+    assert guest.call("GET", event_path)["title"] == cached_event["title"]
+    run("docker", "stop", redis_replica, stdout=subprocess.DEVNULL)
+    guest.call("GET", events + "/popular", 503)
+
 
 def main():
     env = {**os.environ, "POSTGRES_PASSWORD": secrets.token_hex(20), "COOKIE_SECURE": "false"}
-    container = run("docker", "run", "--rm", "-d", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=poster_test",
-                    "-p", "127.0.0.1::5432", "postgres:16", env=env, capture_output=True).stdout.strip()
+    network = run("docker", "network", "create", "poster-test-" + secrets.token_hex(5),
+                  capture_output=True).stdout.strip()
     with contextlib.ExitStack() as cleanup:
+        cleanup.callback(subprocess.run, ["docker", "network", "rm", network], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        redis_app_user = "poster_app"
+        redis_app_password = secrets.token_hex(24)
+        redis_admin_user = "poster_admin"
+        redis_admin_password = secrets.token_hex(24)
+        redis_replication_user = "poster_replication"
+        redis_replication_password = secrets.token_hex(24)
+        redis_env = ["-e", f"REDIS_USER={redis_app_user}", "-e", f"REDIS_PASSWORD={redis_app_password}",
+                     "-e", f"REDIS_ADMIN_USER={redis_admin_user}", "-e", f"REDIS_ADMIN_PASSWORD={redis_admin_password}",
+                     "-e", f"REDIS_REPLICATION_USER={redis_replication_user}",
+                     "-e", f"REDIS_REPLICATION_PASSWORD={redis_replication_password}"]
+        redis_mounts = ["-v", str(ROOT / "config/redis/redis.conf") + ":/usr/local/etc/redis/redis.conf:ro",
+                        "-v", str(ROOT / "scripts/redis/redis-start.sh") + ":/usr/local/bin/redis-start.sh:ro"]
+        redis_master = run("docker", "run", "--rm", "-d", "--network", network,
+                           "--network-alias", "redis", "-p", "127.0.0.1::6379", *redis_env, *redis_mounts,
+                           "--entrypoint", "/bin/sh", "redis:7.4-alpine", "/usr/local/bin/redis-start.sh", "master",
+                           capture_output=True).stdout.strip()
+        cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_master], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        redis_replica = run("docker", "run", "--rm", "-d", "--network", network,
+                            "--network-alias", "poster-test-redis-replica", "-p", "127.0.0.1::6379",
+                            *redis_env, *redis_mounts, "--entrypoint", "/bin/sh", "redis:7.4-alpine",
+                            "/usr/local/bin/redis-start.sh", "replica",
+                            capture_output=True).stdout.strip()
+        cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_replica], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        wait_for(lambda: redis_cli(redis_master, redis_admin_user, redis_admin_password,
+                                   "INFO", "replication").find("role:master") >= 0 and
+                 redis_cli(redis_replica, redis_admin_user, redis_admin_password,
+                           "INFO", "replication").find("master_link_status:up") >= 0)
+        redis_master_port = run("docker", "port", redis_master, "6379", capture_output=True).stdout.strip().split(":")[-1]
+        redis_replica_port = run("docker", "port", redis_replica, "6379", capture_output=True).stdout.strip().split(":")[-1]
+        env.update(REDIS_USER=redis_app_user, REDIS_PASSWORD=redis_app_password,
+                   REDIS_ADMIN_USER=redis_admin_user, REDIS_ADMIN_PASSWORD=redis_admin_password,
+                   REDIS_REPLICATION_USER=redis_replication_user,
+                   REDIS_REPLICATION_PASSWORD=redis_replication_password, REDIS_DB="0",
+                   REDIS_URL=f"redis://{redis_app_user}:{redis_app_password}@127.0.0.1:{redis_master_port}/0",
+                   REDIS_REPLICA_URL=f"redis://{redis_app_user}:{redis_app_password}@127.0.0.1:{redis_replica_port}/0")
+
+        container = run("docker", "run", "--rm", "-d", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=poster_test",
+                    "-p", "127.0.0.1::5432", "postgres:16", env=env, capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", container], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
         env.update(MONGO_INITDB_ROOT_USERNAME="poster", MONGO_INITDB_ROOT_PASSWORD=secrets.token_hex(20))
         mongo_container = run("docker", "run", "--rm", "-d", "-e", "MONGO_INITDB_ROOT_USERNAME",
-                              "-e", "MONGO_INITDB_ROOT_PASSWORD", "-p", "127.0.0.1::27017", "mongo:7.0",
-                              "--replSet", "rs0", "--bind_ip_all",
+                              "-e", "MONGO_INITDB_ROOT_PASSWORD", "-p", "127.0.0.1::27017",
+                              "--entrypoint", "bash", "mongo:7.0", "-c",
+                              "openssl rand -base64 756 > /data/db/keyfile && chmod 400 /data/db/keyfile "
+                              "&& chown 999:999 /data/db/keyfile && exec docker-entrypoint.sh mongod "
+                              "--replSet rs0 --bind_ip_all --keyFile /data/db/keyfile",
                               env=env, capture_output=True).stdout.strip()
         cleanup.callback(subprocess.run, ["docker", "rm", "-f", mongo_container],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        redis_container = run("docker", "run", "--rm", "-d", "-p", "127.0.0.1::6379", "redis:7-alpine",
-                              capture_output=True).stdout.strip()
-        cleanup.callback(subprocess.run, ["docker", "rm", "-f", redis_container],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        redis_port = run("docker", "port", redis_container, "6379", capture_output=True).stdout.strip().split(":")[-1]
-        wait_for(lambda: subprocess.run(["docker", "exec", redis_container, "redis-cli", "PING"],
-                                        capture_output=True).stdout.strip() == b"PONG")
         mongo_port = run("docker", "port", mongo_container, "27017", capture_output=True).stdout.strip().split(":")[-1]
         mongo_cmd = ["docker", "exec", mongo_container, "sh", "-c",
                      'exec mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" '
                      '--authenticationDatabase admin test_content "$@"', "sh"]
-        wait_for(lambda: subprocess.run([*mongo_cmd, "--eval", "db.runCommand({ping:1})"], capture_output=True).returncode == 0)
-        run(*mongo_cmd, "--eval", "rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]})",
-            stdout=subprocess.DEVNULL)
-        wait_for(lambda: subprocess.run([*mongo_cmd, "--eval", "db.hello().isWritablePrimary"],
-                                        capture_output=True, text=True).stdout.strip() == "true")
-        run("docker", "cp", str(ROOT / "scripts/mongo/01_schema.js"), mongo_container + ":/tmp/schema.js")
-        run(*mongo_cmd, "--file", "/tmp/schema.js", stdout=subprocess.DEVNULL)
         def mongo(js):
             return run(*mongo_cmd, "--eval", js, capture_output=True).stdout.strip()
+
+        wait_for(lambda: subprocess.run([*mongo_cmd, "--eval", "db.runCommand({ping:1})"], capture_output=True).returncode == 0)
+        run(*mongo_cmd, "--eval", 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})',
+            stdout=subprocess.DEVNULL)
+        wait_for(lambda: mongo("db.hello().isWritablePrimary") == "true")
+        run("docker", "cp", str(ROOT / "scripts/mongo/01_schema.js"), mongo_container + ":/tmp/schema.js")
+        run(*mongo_cmd, "--file", "/tmp/schema.js", stdout=subprocess.DEVNULL)
         env.pop("MONGO_URI", None)
         env.update(MONGO_HOST="127.0.0.1", MONGO_PORT=mongo_port, MONGO_DB="test_content", MONGO_USER="poster",
                    MONGO_PASSWORD=env["MONGO_INITDB_ROOT_PASSWORD"])
-        env["REDIS_URL"] = f"redis://127.0.0.1:{redis_port}/0"
         port = run("docker", "port", container, "5432", capture_output=True).stdout.strip().split(":")[-1]
         def sql(statement, database="poster_test"):
             return run("docker", "exec", "-i", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
@@ -302,7 +368,7 @@ def main():
         with subprocess.Popen([ROOT / "bin/api"], env=env, cwd=ROOT) as process:
             try:
                 wait_for(lambda: Client(base).call("GET", "/readyz") == {"status": "ok"})
-                exercise(base, sql, mongo)
+                exercise(base, sql, mongo, redis_master, redis_replica, redis_admin_user, redis_admin_password)
                 run("docker", "stop", mongo_container, stdout=subprocess.DEVNULL)
                 Client(base).call("GET", "/readyz", 503)
                 Client(base).call("GET", "/api/v1/performers", 503)
@@ -312,7 +378,7 @@ def main():
             finally:
                 if process.poll() is None:
                     process.terminate()
-    print("OK: PostgreSQL, MongoDB и сквозные сценарии HTTP API")
+    print("OK: PostgreSQL, MongoDB, Redis master/replica и сквозные сценарии HTTP API")
 
 
 if __name__ == "__main__":

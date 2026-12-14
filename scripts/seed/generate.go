@@ -17,11 +17,13 @@ import (
 )
 
 type Config struct {
-	Seed       int64  `json:"seed"`
-	Mode       string `json:"mode"`
-	Database   string `json:"database"`
-	Dsn        string `json:"-"`
-	TicketRows int    `json:"ticket_rows"`
+	Seed          int64     `json:"seed"`
+	Mode          string    `json:"mode"`
+	Database      string    `json:"database"`
+	AsOf          string    `json:"as_of"`
+	ReferenceTime time.Time `json:"-"`
+	Dsn           string    `json:"-"`
+	TicketRows    int       `json:"ticket_rows"`
 }
 
 func loadConfig(path string) Config {
@@ -37,6 +39,16 @@ func loadConfig(path string) Config {
 		c.Seed = 42
 	}
 	c.Dsn = dsnFromEnv(c.Database)
+	if c.AsOf == "" {
+		c.ReferenceTime = time.Now().UTC()
+	} else {
+		var err error
+		c.ReferenceTime, err = time.Parse(time.RFC3339, c.AsOf)
+		if err != nil {
+			log.Fatalf("as_of must be RFC3339, got %q", c.AsOf)
+		}
+		c.ReferenceTime = c.ReferenceTime.UTC()
+	}
 	switch c.Mode {
 	case "", "dev":
 		c.Mode = "dev"
@@ -276,7 +288,7 @@ func genEventsWithMeta(tx *sql.Tx, cfg Config, userIDs, locIDs []int64) []eventR
 	}
 	defer stmt.Close()
 
-	now := time.Now().UTC()
+	now := cfg.ReferenceTime
 	// Окно событий: от 60 дней в прошлом до 60 дней в будущем
 	windowStart := now.AddDate(0, 0, -60)
 	windowEnd := now.AddDate(0, 0, 60)
@@ -415,7 +427,7 @@ func genOrdersAndTickets(tx *sql.Tx, cfg Config, userIDs []int64, events []event
 	defer tkStmt.Close()
 
 	ordersTotal, ticketsTotal := 0, 0
-	now := time.Now().UTC()
+	now := cfg.ReferenceTime
 
 	for i := 0; i < targetOrders; i++ {
 		var ev eventRow
